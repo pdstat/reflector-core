@@ -1,3 +1,5 @@
+import { BUILT_IN_CHECKS } from "#analysis/checks";
+import type { Check } from "#core/check";
 import type { Codec } from "#core/codec";
 import type { InputSource } from "#core/inputSource";
 import { REQUEST_SOURCES } from "#utils/requestSources";
@@ -5,13 +7,14 @@ import { SERVER_DECODINGS } from "#utils/serverDecodings";
 import { WRAPPINGS } from "#utils/wrapped";
 
 /** What an engine is extended with (docs/adr/0025). */
-export type Extension = Codec | InputSource;
+export type Extension = Codec | InputSource | Check;
 
 /** The engine's own extensions, in the order it uses them. */
 export const DEFAULT_EXTENSIONS: readonly Extension[] = Object.freeze([
   ...SERVER_DECODINGS,
   ...WRAPPINGS,
   ...REQUEST_SOURCES,
+  ...BUILT_IN_CHECKS,
 ]);
 
 const PLAIN_ID = /^[a-z][A-Za-z0-9-]*$/;
@@ -59,9 +62,38 @@ function declaredSourceProblems(extensions: readonly Extension[]): string[] {
   return problems;
 }
 
+// The needs no check provides, and each cycle of needs, found by walking every check's needs.
+function needProblems(extensions: readonly Extension[]): string[] {
+  const checks = new Map(checksOf(extensions).map((check) => [check.id, check]));
+  const problems: string[] = [];
+  const done = new Set<string>();
+  function visit(check: Check, path: readonly string[]): void {
+    if (path.includes(check.id)) {
+      problems.push(`checks need each other: ${[...path, check.id].join(" -> ")}`);
+      return;
+    }
+    if (done.has(check.id)) {
+      return;
+    }
+    for (const need of check.needs ?? []) {
+      const needed = checks.get(need);
+      if (needed === undefined) {
+        problems.push(`"${check.id}" needs "${need}", which is not a check of this engine`);
+      } else {
+        visit(needed, [...path, check.id]);
+      }
+    }
+    done.add(check.id);
+  }
+  for (const check of checks.values()) {
+    visit(check, []);
+  }
+  return problems;
+}
+
 /**
- * Every problem with an engine's extensions: ids that are malformed, taken or repeated, and
- * input sources' names that are malformed or declared twice.
+ * Every problem with an engine's extensions: ids that are malformed, taken or repeated, input
+ * sources' names that are malformed or declared twice, and checks' missing or circular needs.
  */
 export function extensionProblems(extensions: readonly Extension[]): string[] {
   const problems: string[] = [];
@@ -76,7 +108,7 @@ export function extensionProblems(extensions: readonly Extension[]): string[] {
     }
     seen.add(extension.id);
   }
-  return [...problems, ...declaredSourceProblems(extensions)];
+  return [...problems, ...declaredSourceProblems(extensions), ...needProblems(extensions)];
 }
 
 /** The codecs among `extensions`, in their order. */
@@ -89,4 +121,9 @@ export function inputSourcesOf(extensions: readonly Extension[]): readonly Input
   return extensions.filter(
     (extension): extension is InputSource => extension.kind === "inputSource",
   );
+}
+
+/** The checks among `extensions`, in their order. */
+export function checksOf(extensions: readonly Extension[]): readonly Check[] {
+  return extensions.filter((extension): extension is Check => extension.kind === "check");
 }

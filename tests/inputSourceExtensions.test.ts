@@ -1,3 +1,4 @@
+import type { ExtensionError } from "#core/check";
 import { createEngine } from "#core/engine";
 import { DEFAULT_EXTENSIONS, extensionProblems, type Extension } from "#core/extensions";
 import { standardHooks } from "#core/hooks";
@@ -42,6 +43,7 @@ function tokenSource(overrides: Partial<InputSource> = {}): InputSource {
 
 function sdkWith(inputSources: readonly InputSource[]) {
   const log = vi.fn<(message: string) => void>();
+  const errors: ExtensionError[] = [];
   return {
     log,
     sdk: {
@@ -50,6 +52,7 @@ function sdkWith(inputSources: readonly InputSource[]) {
       state: createEngineState(() => ({ concurrency: 1, rps: 0 })),
       codecs: testEngine.codecs,
       inputSources,
+      errors,
     },
   };
 }
@@ -88,7 +91,10 @@ describe("enumerating with a contributed input source", () => {
     const { sdk, log } = sdkWith([...REQUEST_SOURCES, broken]);
     const params = enumerateRequestParameters(tokenSpec("?q=hello"), sdk, 200, false);
     expect(params.map((param) => param.source)).toEqual(["URL"]);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('"acme/token" failed: Error: boom'));
+    expect(sdk.errors).toEqual([{ extension: "acme/token", stage: "enumerate", message: "boom" }]);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("acme/token failed (enumerate): boom"),
+    );
   });
 
   test("tracking skips a param already tested at the endpoint", () => {

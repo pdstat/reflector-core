@@ -143,6 +143,7 @@ export function fakeScanSdk(
   return {
     codecs: testEngine.codecs,
     inputSources: testEngine.inputSources,
+    errors: [],
     hooks: standardHooks(log),
     requests: { send },
     capabilities: CAIDO_CAPABILITIES,

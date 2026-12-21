@@ -1,4 +1,6 @@
 import type { HttpRequest, ProbeSpec } from "#core/http";
+import type { ExtensionError } from "#core/check";
+import { recordExtensionError } from "#core/checkRunner";
 import type { FoundParam, InputSource, InputSourceSdk, SourceContext } from "#core/inputSource";
 import type { OptionsSdk } from "#core/options";
 import { CODEC_IDS, type Codec, type CodecSdk } from "#core/codec";
@@ -435,9 +437,15 @@ export function pathParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
   return found;
 }
 
+// The scan's errors are optional: an enumeration outside a scan only logs a failing source.
+type EnumerationSdk = OptionsSdk &
+  StateSdk &
+  CodecSdk &
+  InputSourceSdk & { errors?: ExtensionError[] };
+
 interface Enumeration {
   spec: ProbeSpec;
-  sdk: OptionsSdk & StateSdk & CodecSdk & InputSourceSdk;
+  sdk: EnumerationSdk;
   endpoint: string;
   method: string;
   code: number;
@@ -452,7 +460,7 @@ function paramsOf(run: Enumeration, inputSource: InputSource): RequestParameter[
   try {
     found = inputSource.enumerate(run.spec, { options: sdk.options, codecs: sdk.codecs, method });
   } catch (error) {
-    sdk.hooks.log(`[Reflector++] Input source "${inputSource.id}" failed: ${String(error)}`);
+    recordExtensionError(sdk, inputSource.id, "enumerate", error);
     return [];
   }
   const params: RequestParameter[] = [];
@@ -492,7 +500,7 @@ function isNewlyTracked(run: Enumeration, param: RequestParameter): boolean {
  */
 export function enumerateRequestParameters(
   requestOrSpec: HttpRequest | ProbeSpec,
-  sdk: OptionsSdk & StateSdk & CodecSdk & InputSourceSdk,
+  sdk: EnumerationSdk,
   responseCode?: number,
   shouldTrack: boolean = true,
 ): RequestParameter[] {

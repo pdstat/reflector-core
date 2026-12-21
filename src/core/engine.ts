@@ -1,5 +1,13 @@
 import type { Exchange, HttpRequest, HttpResponse } from "#core/http";
-import { codecsOf, extensionProblems, inputSourcesOf, type Extension } from "#core/extensions";
+import type { Check, CheckResult, ExtensionError } from "#core/check";
+import { runChecks } from "#core/checkRunner";
+import {
+  checksOf,
+  codecsOf,
+  extensionProblems,
+  inputSourcesOf,
+  type Extension,
+} from "#core/extensions";
 import type { EngineHooks } from "#core/hooks";
 import type { EngineOptions } from "#core/options";
 import { abortReason, isScanAborted, type Scan, type ScanSdk } from "#core/scan";
@@ -10,8 +18,8 @@ import { checkBodyReflections } from "#analysis/bodyReflection/bodyReflection";
 import { checkHeaderReflections } from "#analysis/headerReflection";
 import { applyBodyContext } from "#analysis/contentType";
 import { checkSsti } from "#analysis/ssti";
-import { checkInputSources } from "#analysis/inputSources";
-import { applyCacheability, checkCacheHeaders } from "#analysis/cache";
+import { isBodyScanWanted } from "#analysis/checks";
+import { applyCacheability } from "#analysis/cache";
 import {
   isJsonpCallback,
   observeCsp,
@@ -21,8 +29,6 @@ import {
 } from "#analysis/jsonp";
 import { applyRequestHeaderDelivery } from "#analysis/delivery";
 import { type EncodedSignal, getEncodedSignals } from "#analysis/encodedSignalsStore";
-import { COMMON_ANALYTICS_HOSTS_SET, COMMON_ANALYTICS_ENDPOINTS_SET } from "#core/constants";
-import { bodyScannable } from "#utils/http";
 
 type Found = AnalyzedReflectedParameter[];
 
@@ -55,6 +61,8 @@ export interface CspAllowedJsonp {
 interface ScanOutcome {
   scanId: number;
   cspAllowedJsonp: CspAllowedJsonp[];
+  /** The extensions that threw; the scan went on without what each would have given. */
+  errors: ExtensionError[];
 }
 
 /** A scan's result: every reflection found, or why the scan was aborted. */
@@ -72,7 +80,6 @@ export interface Engine {
 }
 
 const HOST_ABORT = "aborted by the host";
-const SCANNED_METHODS = new Set(["GET", "POST"]);
 
 /**
  * An engine over `config`.
@@ -107,10 +114,10 @@ async function scanExchange(
   followHostSignal(scan, options.signal);
   const sdk = scanSdk(config, scan);
   const results = await awaitScans(
-    startScans(exchange, sdk, options.shouldIncludeUnconfirmed),
+    startScans(exchange, sdk, options.shouldIncludeUnconfirmed, checksOf(config.extensions)),
     sdk,
   );
-  const outcome = { scanId: scan.id, cspAllowedJsonp };
+  const outcome = { scanId: scan.id, cspAllowedJsonp, errors: sdk.errors };
   // A probe failure can be swallowed inside the checks, so the scan's own flag is the
   // authority: an aborted scan's results are partial.
   const reason = abortReason(scan);
@@ -151,32 +158,13 @@ function scanSdk(config: EngineConfig, scan: Scan): ScanSdk {
     requests: { send: (spec) => state.limiter.send(transport, spec, scan) },
     capabilities: transport.capabilities,
     scan,
+    errors: [],
   };
 }
 
-function isBodyScanWanted(
-  request: HttpRequest,
-  response: HttpResponse,
-  options: EngineOptions,
-): boolean {
-  const contentType = response.getHeader("Content-Type");
-  if (!bodyScannable(contentType, response.getHeader("X-Content-Type-Options"), options)) {
-    return false;
-  }
-  if (!SCANNED_METHODS.has(request.getMethod())) {
-    return false;
-  }
-  if (COMMON_ANALYTICS_HOSTS_SET.has(request.getHost())) {
-    return false;
-  }
-  if (COMMON_ANALYTICS_ENDPOINTS_SET.has(request.getPath())) {
-    return false;
-  }
-  return response.getBody()?.toText().length !== 0;
-}
-
 interface StartedScans {
-  scans: [Promise<Found>, Promise<Found>, Promise<Found>, Promise<Found>];
+  scans: [Promise<Found>, Promise<Found>];
+  checks: Promise<CheckResult[]>;
   exchange: Exchange;
   // Params the header and body scans saw reflected, for the server-side template probe and
   // the Content-Type body context.
@@ -188,6 +176,7 @@ function startScans(
   exchange: Exchange,
   sdk: ScanSdk,
   shouldIncludeUnconfirmed: boolean,
+  checks: readonly Check[],
 ): StartedScans {
   const { request, response } = exchange;
   const headerEchoed: RequestParameter[] = [];
@@ -199,7 +188,7 @@ function startScans(
     ? checkHeaderReflections(request, response, sdk, headerEchoed)
     : Promise.resolve([]);
 
-  const isBodyScanned = isBodyScanWanted(request, response, sdk.options);
+  const isBodyScanned = isBodyScanWanted(exchange, sdk.options);
   if (!isBodyScanned) {
     sdk.hooks.log(
       "[Reflector++] Body reflection scan skipped due to gating checks; header results retained.",
@@ -209,19 +198,9 @@ function startScans(
     ? checkBodyReflections(exchange, sdk, shouldIncludeUnconfirmed, bodyEchoed)
     : Promise.resolve([]);
 
-  // Parameter names and the raw query, from one discovery request per endpoint.
-  const inputScan: Promise<Found> = isBodyScanned
-    ? checkInputSources(request, sdk, shouldIncludeUnconfirmed)
-    : Promise.resolve([]);
-
-  // Forwarding headers the request did not carry, once per endpoint (cache poisoning).
-  const cacheScan: Promise<Found> = checkCacheHeaders(request, sdk, shouldIncludeUnconfirmed, {
-    body: isBodyScanned,
-    headers: shouldCheckHeaders,
-  });
-
   return {
-    scans: [headerScan, bodyScan, inputScan, cacheScan],
+    scans: [headerScan, bodyScan],
+    checks: runChecks(checks, exchange, sdk, shouldIncludeUnconfirmed),
     exchange,
     headerEchoed,
     bodyEchoed,
@@ -232,7 +211,10 @@ function startScans(
 async function awaitScans(started: StartedScans, sdk: ScanSdk): Promise<Found[] | undefined> {
   const { exchange, headerEchoed, bodyEchoed } = started;
   try {
-    const [headerRaw, bodyFound, inputFound, cacheFound] = await Promise.all(started.scans);
+    const [[headerRaw, bodyFound], checked] = await Promise.all([
+      Promise.all(started.scans),
+      started.checks,
+    ]);
     const headerFound = await applyBodyContext(
       sdk,
       exchange.request,
@@ -244,7 +226,7 @@ async function awaitScans(started: StartedScans, sdk: ScanSdk): Promise<Found[] 
       ...headerEchoed,
       ...bodyEchoed,
     ]);
-    return [headerFound, bodyFound, sstiFound, inputFound, cacheFound];
+    return [headerFound, bodyFound, sstiFound, ...checked.map((result) => result.reflections)];
   } catch (error) {
     if (!isScanAborted(error)) {
       throw error;
