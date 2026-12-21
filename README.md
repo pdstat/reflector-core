@@ -42,8 +42,7 @@ const result = await engine.scan({ request, response }, { shouldIncludeUnconfirm
 
 `extensions` lists what the engine runs, `DEFAULT_EXTENSIONS` being its own. A contributed
 extension has an id `owner/name`; `createEngine` throws, listing every problem, on an id that is
-malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). Three kinds
-so far:
+malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). The kinds:
 
 - Codecs (`src/core/codec.ts`): the decodings a server may apply before it reflects a value,
   and the wrappings (base64, JWT) a value is unwrapped from and probed inside.
@@ -54,6 +53,11 @@ so far:
   the checks each one `needs` have finished. A check that throws is recorded in
   `result.errors` and the scan goes on without it. The engine's own are `responseHeaders`,
   `responseBody`, `ssti` (which needs the first two), `inputSources` and `cacheHeaders`.
+- Severity rules (`src/core/enricher.ts`): a tier for a confirmed reflection. The highest of
+  the checks' and the rules' is kept, so a rule can raise a finding, never lower it.
+- Enrichers (`src/core/enricher.ts`): passes over the reflections after the severity rules, in
+  list order, that may change their fields but not their number. The engine's own are
+  `delivery`, `cacheability`, `jsonp` and `gadgets`, so each reflection comes with its `gadget`.
 
 ## Development
 

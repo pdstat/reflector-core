@@ -1,3 +1,4 @@
+import type { EnricherContext } from "#core/enricher";
 import type { EngineHooks } from "#core/hooks";
 import type { Exchange, ProbeSpec } from "#core/http";
 import type { ScanSdk } from "#core/scan";
@@ -36,7 +37,7 @@ export interface Check {
 }
 
 /** Where an extension failed during a scan. */
-export type ExtensionStage = "applies" | "run" | "enumerate";
+export type ExtensionStage = "applies" | "run" | "enumerate" | "severity" | "enrich";
 
 /** An extension that threw during a scan; the scan went on without what it would have given. */
 export interface ExtensionError {
@@ -45,25 +46,27 @@ export interface ExtensionError {
   message: string;
 }
 
-// The engine's own checks read the whole scan SDK, which stays internal: it is found from
+type ExtensionContext = CheckContext | EnricherContext;
+
+// The engine's own extensions read the whole scan SDK, which stays internal: it is found from
 // the context the engine made.
-const SCAN_SDKS = new WeakMap<CheckContext, ScanSdk>();
+const SCAN_SDKS = new WeakMap<ExtensionContext, ScanSdk>();
 
 /** Links `ctx` to the scan SDK it was made from. */
-export function bindScanSdk(ctx: CheckContext, sdk: ScanSdk): void {
+export function bindScanSdk(ctx: ExtensionContext, sdk: ScanSdk): void {
   SCAN_SDKS.set(ctx, sdk);
 }
 
 /**
- * The scan SDK behind `ctx`, for the engine's own checks.
+ * The scan SDK behind `ctx`, for the engine's own extensions.
  *
  * Throws:
  *   Error: when `ctx` was not made by the engine.
  */
-export function scanSdkOf(ctx: CheckContext): ScanSdk {
+export function scanSdkOf(ctx: ExtensionContext): ScanSdk {
   const sdk = SCAN_SDKS.get(ctx);
   if (sdk === undefined) {
-    throw new Error("This check needs a context made by the engine");
+    throw new Error("This extension needs a context made by the engine");
   }
   return sdk;
 }
