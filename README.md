@@ -42,7 +42,7 @@ const result = await engine.scan({ request, response }, { shouldIncludeUnconfirm
 
 `extensions` lists what the engine runs, `DEFAULT_EXTENSIONS` being its own. A contributed
 extension has an id `owner/name`; `createEngine` throws, listing every problem, on an id that is
-malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). Two kinds
+malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). Three kinds
 so far:
 
 - Codecs (`src/core/codec.ts`): the decodings a server may apply before it reflects a value,
@@ -50,6 +50,9 @@ so far:
 - Input sources (`src/core/inputSource.ts`): where a request carries params, and how a probe is
   put back. Each declares the `source` names its params carry, `owner/name` for a contributed
   one, with the form the server reads the value in.
+- Checks (`src/core/check.ts`): detection passes over the scanned exchange, run in parallel once
+  the checks each one `needs` have finished. A check that throws is recorded in
+  `result.errors` and the scan goes on without it.
 
 ## Development
 

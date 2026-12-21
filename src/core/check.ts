@@ -1,0 +1,69 @@
+import type { EngineHooks } from "#core/hooks";
+import type { Exchange, ProbeSpec } from "#core/http";
+import type { ScanSdk } from "#core/scan";
+import type { TransportCapabilities } from "#core/transport";
+import type { AnalyzedReflectedParameter, RequestParameter } from "#core/types";
+
+/** What a check found: its reflections, and the params it saw echoed for checks that need it. */
+export interface CheckResult {
+  reflections: AnalyzedReflectedParameter[];
+  echoed?: RequestParameter[];
+}
+
+/** What a check reads and probes with during one scan. */
+export interface CheckContext {
+  readonly exchange: Exchange;
+  /** Sends a probe through the engine's limiter; rejects once the scan is aborted. */
+  send(spec: ProbeSpec): Promise<Exchange>;
+  readonly capabilities: TransportCapabilities;
+  readonly hooks: EngineHooks;
+  readonly shouldIncludeUnconfirmed: boolean;
+  /** The results of the checks this one names in `needs`, by id. */
+  readonly needs: Readonly<Record<string, CheckResult>>;
+}
+
+/**
+ * A detection pass over a scanned exchange (docs/adr/0025). The engine runs every check whose
+ * needs have finished, in parallel; one whose `applies` is false is skipped.
+ */
+export interface Check {
+  readonly kind: "check";
+  readonly id: string;
+  readonly label: string;
+  readonly needs?: readonly string[];
+  applies?(exchange: Exchange, ctx: CheckContext): boolean;
+  run(ctx: CheckContext): Promise<CheckResult>;
+}
+
+/** Where an extension failed during a scan. */
+export type ExtensionStage = "applies" | "run" | "enumerate";
+
+/** An extension that threw during a scan; the scan went on without what it would have given. */
+export interface ExtensionError {
+  extension: string;
+  stage: ExtensionStage;
+  message: string;
+}
+
+// The engine's own checks read the whole scan SDK, which stays internal: it is found from
+// the context the engine made.
+const SCAN_SDKS = new WeakMap<CheckContext, ScanSdk>();
+
+/** Links `ctx` to the scan SDK it was made from. */
+export function bindScanSdk(ctx: CheckContext, sdk: ScanSdk): void {
+  SCAN_SDKS.set(ctx, sdk);
+}
+
+/**
+ * The scan SDK behind `ctx`, for the engine's own checks.
+ *
+ * Throws:
+ *   Error: when `ctx` was not made by the engine.
+ */
+export function scanSdkOf(ctx: CheckContext): ScanSdk {
+  const sdk = SCAN_SDKS.get(ctx);
+  if (sdk === undefined) {
+    throw new Error("This check needs a context made by the engine");
+  }
+  return sdk;
+}

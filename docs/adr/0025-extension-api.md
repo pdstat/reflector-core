@@ -35,8 +35,9 @@ interface.
 `EngineState` keeps one value per extension id, so state outlives an engine as it does today;
 a check or enricher sees its own as `ctx.state`.
 
-**Check.** `{ id, needs?, applies?(exchange, ctx), run(ctx) }`. `run` resolves to the
-reflections it found. `ctx` holds the exchange, `send(spec)` (through the state's limiter and
+**Check.** `{ id, needs?, applies?(exchange, ctx), run(ctx) }`. `run` resolves to
+`{ reflections, echoed? }`: what it found, and the params it saw echoed, for the checks that
+need them. A need that did not apply or failed reads as one that found nothing. `ctx` holds the exchange, `send(spec)` (through the state's limiter and
 the scan's abort signal), the transport's capabilities, the hooks, the check's options and
 state, `shouldIncludeUnconfirmed`, and `needs`: the results of the checks it named. The engine
 runs every check whose needs are met in parallel, and rejects a missing or circular need at

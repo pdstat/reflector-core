@@ -1,3 +1,4 @@
+import type { ExtensionError } from "#core/check";
 import type { CodecSdk } from "#core/codec";
 import type { InputSourceSdk } from "#core/inputSource";
 import type { EngineHooks } from "#core/hooks";
@@ -77,4 +78,6 @@ export interface ScanSdk extends CodecSdk, InputSourceSdk {
   requests: { send: (spec: ProbeSpec) => Promise<Exchange> };
   capabilities: TransportCapabilities;
   scan: Scan;
+  /** The extensions that threw during the scan, in the order they did. */
+  errors: ExtensionError[];
 }
