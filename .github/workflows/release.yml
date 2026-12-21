@@ -30,6 +30,5 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: node scripts/check-package.ts
+      # Trusted publishing: npm authenticates this workflow by its OIDC token, not a stored secret.
       - run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
