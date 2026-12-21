@@ -154,16 +154,17 @@ async function discover(request: HttpRequest, sdk: ScanSdk): Promise<Discovery |
   }
 }
 
+// `discovered` holds the endpoints already probed, kept across scans.
 export async function checkInputSources(
   request: HttpRequest,
   sdk: ScanSdk,
   shouldLogUnconfirmed: boolean,
+  discovered: Set<string>,
 ): Promise<AnalyzedReflectedParameter[]> {
   if (!sdk.options.extendedProbes) {
     return [];
   }
   const endpoint = buildEndpoint(request);
-  const discovered = sdk.state.inputSourceEndpoints;
   if (discovered.has(endpoint)) {
     return [];
   }

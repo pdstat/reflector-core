@@ -371,12 +371,14 @@ function templateErrorFinding(
   return undefined;
 }
 
-// Probes each reflected param once for template evaluation (Extended probes).
+// Probes each reflected param once for template evaluation (Extended probes); `probed` holds
+// the `endpoint|source|key` of each param probed before, kept across scans.
 export async function checkSsti(
   request: HttpRequest,
   response: HttpResponse,
   sdk: ScanSdk,
   reflected: RequestParameter[],
+  probed: Set<string>,
 ): Promise<AnalyzedReflectedParameter[]> {
   if (!sdk.options.extendedProbes || reflected.length === 0) {
     return [];
@@ -384,7 +386,6 @@ export async function checkSsti(
   const endpoint = buildEndpoint(request);
   const base: Baseline = { text: responseText(response), code: response.getCode() };
   const mine: string[] = [];
-  const probed = sdk.state.sstiParams;
   whenAborted(sdk.scan, () => {
     for (const k of mine) {
       probed.delete(k);

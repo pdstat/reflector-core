@@ -1,7 +1,8 @@
 import type { Exchange, HttpRequest, HttpResponse } from "#core/http";
 import type { Check, CheckResult, ExtensionError } from "#core/check";
 import { runChecks } from "#core/checkRunner";
-import { applySeverityRules, enricherContext, runEnrichers } from "#core/enricherRunner";
+import { applySeverityRules, runEnrichers } from "#core/enricherRunner";
+import { resolveExtensionOptions, type ExtensionSettingsSdk } from "#core/extensionSettings";
 import {
   checksOf,
   codecsOf,
@@ -33,6 +34,8 @@ export interface EngineConfig {
   state: EngineState;
   /** What the engine runs, in order: `DEFAULT_EXTENSIONS`, added to or filtered by id. */
   extensions: readonly Extension[];
+  /** Options by extension id, each merged over that extension's defaults. */
+  extensionOptions?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** How one exchange is scanned. */
@@ -71,6 +74,9 @@ export interface Engine {
   scan: (exchange: Exchange, options: ScanOptions) => Promise<ScanResult>;
 }
 
+// A checked config: every extension's options resolved.
+type BuiltEngine = Omit<EngineConfig, "extensionOptions"> & ExtensionSettingsSdk;
+
 const HOST_ABORT = "aborted by the host";
 
 /**
@@ -80,15 +86,21 @@ const HOST_ABORT = "aborted by the host";
  *   Error: listing every problem with the extensions' ids and declared sources.
  */
 export function createEngine(config: EngineConfig): Engine {
-  const problems = extensionProblems(config.extensions);
+  const resolved = resolveExtensionOptions(config.extensions, config.extensionOptions);
+  const problems = [...extensionProblems(config.extensions), ...resolved.problems];
   if (problems.length > 0) {
     throw new Error(`Cannot create the engine:\n- ${problems.join("\n- ")}`);
   }
-  return { scan: (exchange, options) => scanExchange(config, exchange, options) };
+  const engine: BuiltEngine = {
+    ...config,
+    extensionOptions: resolved.options,
+    extensionIds: new Set(config.extensions.map((extension) => extension.id)),
+  };
+  return { scan: (exchange, options) => scanExchange(engine, exchange, options) };
 }
 
 async function scanExchange(
-  config: EngineConfig,
+  config: BuiltEngine,
   exchange: Exchange,
   options: ScanOptions,
 ): Promise<ScanResult> {
@@ -141,9 +153,11 @@ function followHostSignal(scan: Scan, signal: AbortSignal | undefined): void {
 }
 
 // Every probe of the scan goes through the state's limiter, so none bypasses the limits.
-function scanSdk(config: EngineConfig, scan: Scan): ScanSdk {
-  const { extensions, hooks, options, state, transport } = config;
+function scanSdk(config: BuiltEngine, scan: Scan): ScanSdk {
+  const { extensions, extensionIds, extensionOptions, hooks, options, state, transport } = config;
   return {
+    extensionIds,
+    extensionOptions,
     codecs: codecsOf(extensions),
     inputSources: inputSourcesOf(extensions),
     hooks,
@@ -199,8 +213,8 @@ async function withBodyContext(
 
 // Contributed severity rules raise what the checks found; the enrichers then add how each
 // reflection is delivered and cached, its JSONP correlation and its gadget.
-function enrich(config: EngineConfig, exchange: Exchange, sdk: ScanSdk, found: Found) {
-  const ctx = enricherContext(exchange, sdk);
-  const rated = applySeverityRules(severityRulesOf(config.extensions), found, ctx, sdk);
-  return runEnrichers(enrichersOf(config.extensions), rated, ctx, sdk);
+function enrich(config: BuiltEngine, exchange: Exchange, sdk: ScanSdk, found: Found) {
+  const run = { exchange, sdk };
+  const rated = applySeverityRules(severityRulesOf(config.extensions), found, run);
+  return runEnrichers(enrichersOf(config.extensions), rated, run);
 }

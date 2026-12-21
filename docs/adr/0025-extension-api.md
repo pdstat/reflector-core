@@ -25,19 +25,24 @@ passes it, adds to it or filters it by id. Nothing is registered implicitly.
 `owner/name` for a contributed one (`acme/graphql`). The id keys the extension's options, its
 state and its errors. `createEngine` rejects a duplicate id.
 
-**Options.** Engine-wide settings (`noSniffContentTypes`, `extendedProbes`) stay top level;
-each extension's are under its id, with defaults and a `validate(options)` the extension
-declares. `createEngine` validates every extension's options and throws once, listing every
-problem. The flat fields of `EngineOptions` move to their extensions as each moves onto its
-interface.
+**Options.** The settings several extensions share (`extendedProbes`, `noSniffContentTypes`,
+`checkJsResponseReflections`) stay in `EngineOptions`. An extension declares its own as
+`options: { defaults, problems?(options) }`; the integrator's `extensionOptions`, by id, are
+merged over the defaults and reach it as `ctx.options`. `createEngine` checks them all and throws
+once, listing every problem. No option switches a built-in off: the integrator leaves it out,
+and `cacheHeaders` probes request headers only with the `header` source and reads response
+headers only with `responseHeaders`. Codecs are pure and take neither options nor state.
 
 **State.** An extension that remembers across scans declares `createState()`. The host-held
-`EngineState` keeps one value per extension id, so state outlives an engine as it does today;
-a check or enricher sees its own as `ctx.state`.
+`EngineState` keeps one value per extension id, made on first use, so state outlives an engine;
+an extension sees its own as `ctx.state`. What several extensions share, and the CSPs and JSONP
+callbacks read before any runs, are fields of `EngineState`.
 
-**Check.** `{ id, needs?, applies?(exchange, ctx), run(ctx) }`. `run` resolves to
+**Check.** `{ id, needs?, optionalNeeds?, applies?(exchange, ctx), run(ctx) }`. `run` resolves to
 `{ reflections, echoed? }`: what it found, and the params it saw echoed, for the checks that
-need them. A need that did not apply or failed reads as one that found nothing. `ctx` holds the exchange, `send(spec)` (through the state's limiter and
+need them. A need that did not apply or failed reads as one that found nothing. `optionalNeeds`
+may be absent from the engine and then read the same, so `ssti` still runs when an integrator
+leaves out `responseHeaders`. `ctx` holds the exchange, `send(spec)` (through the state's limiter and
 the scan's abort signal), the transport's capabilities, the hooks, the check's options and
 state, `shouldIncludeUnconfirmed`, and `needs`: the results of the checks it named. The engine
 runs every check whose needs are met in parallel, and rejects a missing or circular need at

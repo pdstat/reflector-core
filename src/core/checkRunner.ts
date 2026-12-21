@@ -1,4 +1,5 @@
 import {
+  allNeedsOf,
   bindScanSdk,
   type Check,
   type CheckContext,
@@ -6,6 +7,7 @@ import {
   type ExtensionError,
   type ExtensionStage,
 } from "#core/check";
+import { optionsOf, stateOf } from "#core/extensionSettings";
 import type { HookSdk } from "#core/hooks";
 import type { Exchange } from "#core/http";
 import { isScanAborted, type ScanSdk } from "#core/scan";
@@ -18,7 +20,7 @@ interface ChecksRun {
   started: Map<string, Promise<CheckResult | undefined>>;
 }
 
-// A need that was skipped or failed reads as one that found nothing.
+// A need that was skipped, failed or is optional and missing reads as one that found nothing.
 const NOTHING: CheckResult = Object.freeze({ reflections: [] });
 
 /** Records that `extension` threw at `stage`, in the scan's errors when given and its log. */
@@ -33,7 +35,11 @@ export function recordExtensionError(
   sdk.hooks.log(`[Reflector++] ${extension} failed (${stage}): ${message}`);
 }
 
-function contextFor(run: ChecksRun, needs: Record<string, CheckResult>): CheckContext {
+function contextFor(
+  run: ChecksRun,
+  check: Check,
+  needs: Record<string, CheckResult>,
+): CheckContext {
   const { exchange, sdk, shouldIncludeUnconfirmed } = run;
   const ctx: CheckContext = {
     exchange,
@@ -42,6 +48,8 @@ function contextFor(run: ChecksRun, needs: Record<string, CheckResult>): CheckCo
     hooks: sdk.hooks,
     shouldIncludeUnconfirmed,
     needs: Object.freeze(needs),
+    options: optionsOf(check, sdk),
+    state: stateOf(check, sdk.state),
   };
   bindScanSdk(ctx, sdk);
   return ctx;
@@ -49,7 +57,7 @@ function contextFor(run: ChecksRun, needs: Record<string, CheckResult>): CheckCo
 
 async function neededResults(run: ChecksRun, check: Check): Promise<Record<string, CheckResult>> {
   const needs: Record<string, CheckResult> = {};
-  for (const need of check.needs ?? []) {
+  for (const need of allNeedsOf(check)) {
     const needed = run.byId.get(need);
     needs[need] = (needed && (await startedRun(run, needed))) ?? NOTHING;
   }
@@ -67,12 +75,10 @@ function isApplicable(run: ChecksRun, check: Check, ctx: CheckContext): boolean 
 
 // undefined when the check does not apply or failed; an abort still aborts the scan.
 async function runCheck(run: ChecksRun, check: Check): Promise<CheckResult | undefined> {
-  const ctx = contextFor(run, await neededResults(run, check));
-  if (!isApplicable(run, check, ctx)) {
-    return undefined;
-  }
+  const needs = await neededResults(run, check);
   try {
-    return await check.run(ctx);
+    const ctx = contextFor(run, check, needs);
+    return isApplicable(run, check, ctx) ? await check.run(ctx) : undefined;
   } catch (error) {
     if (isScanAborted(error)) {
       throw error;

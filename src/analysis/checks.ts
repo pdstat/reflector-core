@@ -42,7 +42,6 @@ const HEADER_CHECK: Check = {
   kind: "check",
   id: HEADER_CHECK_ID,
   label: "response header reflections",
-  applies: (_exchange, ctx) => scanSdkOf(ctx).options.checkResponseHeaderReflections,
   run: async (ctx) => {
     const echoed: RequestParameter[] = [];
     const { request, response } = ctx.exchange;
@@ -78,26 +77,28 @@ const BODY_CHECK: Check = {
 };
 
 /** Server-side template evaluation, probed on the params the header and body checks saw. */
-const SSTI_CHECK: Check = {
+const SSTI_CHECK: Check<unknown, Set<string>> = {
   kind: "check",
   id: "ssti",
   label: "server-side template injection",
-  needs: [HEADER_CHECK_ID, BODY_CHECK_ID],
+  optionalNeeds: [HEADER_CHECK_ID, BODY_CHECK_ID],
+  createState: () => new Set(),
   run: async (ctx) => {
     const echoed = [
       ...(ctx.needs[HEADER_CHECK_ID]?.echoed ?? []),
       ...(ctx.needs[BODY_CHECK_ID]?.echoed ?? []),
     ];
     const { request, response } = ctx.exchange;
-    return { reflections: await checkSsti(request, response, scanSdkOf(ctx), echoed) };
+    return { reflections: await checkSsti(request, response, scanSdkOf(ctx), echoed, ctx.state) };
   },
 };
 
 /** Parameter names and the raw query, from one discovery request per endpoint. */
-const INPUT_SOURCES_CHECK: Check = {
+const INPUT_SOURCES_CHECK: Check<unknown, Set<string>> = {
   kind: "check",
   id: "inputSources",
   label: "parameter names and the raw query",
+  createState: () => new Set(),
   applies: (exchange, ctx) => isBodyScanWanted(exchange, scanSdkOf(ctx).options),
   run: async (ctx) => {
     const sdk = scanSdkOf(ctx);
@@ -105,16 +106,18 @@ const INPUT_SOURCES_CHECK: Check = {
       ctx.exchange.request,
       sdk,
       ctx.shouldIncludeUnconfirmed,
+      ctx.state,
     );
     return { reflections };
   },
 };
 
 /** Forwarding headers the request did not carry, once per endpoint (cache poisoning). */
-const CACHE_HEADERS_CHECK: Check = {
+const CACHE_HEADERS_CHECK: Check<unknown, Set<string>> = {
   kind: "check",
   id: "cacheHeaders",
   label: "unkeyed forwarding headers",
+  createState: () => new Set(),
   run: async (ctx) => {
     const sdk = scanSdkOf(ctx);
     const reflections = await checkCacheHeaders(
@@ -123,8 +126,9 @@ const CACHE_HEADERS_CHECK: Check = {
       ctx.shouldIncludeUnconfirmed,
       {
         body: isBodyScanWanted(ctx.exchange, sdk.options),
-        headers: sdk.options.checkResponseHeaderReflections,
+        headers: sdk.extensionIds.has(HEADER_CHECK_ID),
       },
+      ctx.state,
     );
     return { reflections };
   },

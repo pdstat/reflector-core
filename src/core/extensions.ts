@@ -1,6 +1,6 @@
 import { BUILT_IN_CHECKS } from "#analysis/checks";
 import { BUILT_IN_ENRICHERS } from "#analysis/enrichers";
-import type { Check } from "#core/check";
+import { allNeedsOf, type Check } from "#core/check";
 import type { Codec } from "#core/codec";
 import type { Enricher, SeverityRule } from "#core/enricher";
 import type { InputSource } from "#core/inputSource";
@@ -65,6 +65,12 @@ function declaredSourceProblems(extensions: readonly Extension[]): string[] {
   return problems;
 }
 
+function missingNeedProblems(check: Check, checks: ReadonlyMap<string, Check>): string[] {
+  return (check.needs ?? [])
+    .filter((need) => !checks.has(need))
+    .map((need) => `"${check.id}" needs "${need}", which is not a check of this engine`);
+}
+
 // The needs no check provides, and each cycle of needs, found by walking every check's needs.
 function needProblems(extensions: readonly Extension[]): string[] {
   const checks = new Map(checksOf(extensions).map((check) => [check.id, check]));
@@ -78,11 +84,10 @@ function needProblems(extensions: readonly Extension[]): string[] {
     if (done.has(check.id)) {
       return;
     }
-    for (const need of check.needs ?? []) {
+    problems.push(...missingNeedProblems(check, checks));
+    for (const need of allNeedsOf(check)) {
       const needed = checks.get(need);
-      if (needed === undefined) {
-        problems.push(`"${check.id}" needs "${need}", which is not a check of this engine`);
-      } else {
+      if (needed !== undefined) {
         visit(needed, [...path, check.id]);
       }
     }

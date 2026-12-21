@@ -13,6 +13,10 @@ import {
   type Mutator,
 } from "#utils/query";
 
+/** The ids of the request header and path sources, which a host may leave out. */
+export const HEADER_SOURCE_ID = "header";
+export const PATH_SOURCE_ID = "path";
+
 // One of the engine's own input sources: each source name it declares, with its form and the
 // mutator that puts a probe back in place of such a param.
 function builtInSource(
@@ -65,13 +69,13 @@ export const REQUEST_SOURCES: readonly InputSource[] = Object.freeze([
     bodyParams,
   ),
   builtInSource(
-    "header",
+    HEADER_SOURCE_ID,
     "request headers",
     { Header: { form: "verbatim", mutate: mutateHeader } },
     headerParams,
   ),
   builtInSource(
-    "path",
+    PATH_SOURCE_ID,
     "path segments",
     { Path: { form: "decoded", mutate: mutatePath } },
     pathParams,

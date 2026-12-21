@@ -52,12 +52,21 @@ malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`
 - Checks (`src/core/check.ts`): detection passes over the scanned exchange, run in parallel once
   the checks each one `needs` have finished. A check that throws is recorded in
   `result.errors` and the scan goes on without it. The engine's own are `responseHeaders`,
-  `responseBody`, `ssti` (which needs the first two), `inputSources` and `cacheHeaders`.
+  `responseBody`, `ssti` (which reads the first two when present), `inputSources` and `cacheHeaders`.
 - Severity rules (`src/core/enricher.ts`): a tier for a confirmed reflection. The highest of
   the checks' and the rules' is kept, so a rule can raise a finding, never lower it.
 - Enrichers (`src/core/enricher.ts`): passes over the reflections after the severity rules, in
   list order, that may change their fields but not their number. The engine's own are
   `delivery`, `cacheability`, `jsonp` and `gadgets`, so each reflection comes with its `gadget`.
+
+Every kind but codecs can declare `options`, with defaults, and `createState()`. The host sets
+options by id, `extensionOptions: { "acme/graphql": { depth: 2 } }`, and the extension reads them
+as `ctx.options`; its state is `ctx.state`, kept in the `EngineState` across scans and engines.
+To switch a built-in off, leave it out of the list:
+
+```ts
+extensions: DEFAULT_EXTENSIONS.filter((extension) => extension.id !== "responseHeaders"),
+```
 
 ## Development
 

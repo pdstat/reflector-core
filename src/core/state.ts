@@ -14,18 +14,14 @@ export interface EngineState {
   headerParams: TestedParamStore;
   /** Params whose probes errored. */
   erroredParams: ErrorParamsStore;
-  /** Endpoints probed for input sources (parameter names, the raw query). */
-  inputSourceEndpoints: Set<string>;
-  /** Endpoints probed for unkeyed cache headers. */
-  cacheEndpoints: Set<string>;
-  /** `endpoint|source|key` of each param probed for template evaluation. */
-  sstiParams: Set<string>;
   /** The script-src host sources seen, by page origin. */
   cspPolicies: Map<string, CspSource[]>;
   /** The JSONP callbacks found, by `url|param`. */
   jsonpCallbacks: Map<string, JsonpEntry>;
   /** The per-domain probe queues and limits every scan's sends go through. */
   limiter: ProbeLimiter;
+  /** Each extension's own state, by id, made on its first use. */
+  extensions: Map<string, unknown>;
 }
 
 /** An engine state that remembers nothing yet. The limiter reads `limits` before each
@@ -35,12 +31,10 @@ export function createEngineState(limits: () => LimitSettings, clock?: Clock): E
     bodyParams: new TestedParamStore(),
     headerParams: new TestedParamStore(),
     erroredParams: new ErrorParamsStore(),
-    inputSourceEndpoints: new Set(),
-    cacheEndpoints: new Set(),
-    sstiParams: new Set(),
     cspPolicies: new Map(),
     jsonpCallbacks: new Map(),
     limiter: new ProbeLimiter(limits, clock),
+    extensions: new Map(),
   };
 }
 

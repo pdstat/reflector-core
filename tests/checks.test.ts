@@ -127,14 +127,17 @@ describe("the engine's own checks", () => {
     expect(contexts).toContain("Content-Disposition Control (filename, body reflection)");
   });
 
-  test("leaving out the body check also needs the template check left out", async () => {
-    const withoutBody = DEFAULT_EXTENSIONS.filter((extension) => extension.id !== "responseBody");
-    expect(extensionProblems(withoutBody)).toEqual([
-      '"ssti" needs "responseBody", which is not a check of this engine',
-    ]);
-    const neither = withoutBody.filter((extension) => extension.id !== "ssti");
-    const result = await scanWith(neither, ECHO);
-    expect(result).toMatchObject({ status: "complete", errors: [] });
+  test("the template check still probes what the body echoed without the header check", async () => {
+    async function templateProbes(...leftOut: string[]): Promise<number> {
+      const sent: ProbeSpec[] = [];
+      const kept = DEFAULT_EXTENSIONS.filter((extension) => !leftOut.includes(extension.id));
+      const result = await scanWith(kept, { ...ECHO, sent });
+      expect(result).toMatchObject({ status: "complete", errors: [] });
+      return sent.filter((spec) => /\{\{|%7B%7B/i.test(spec.getQuery())).length;
+    }
+    const without = await templateProbes("responseHeaders", "ssti");
+    expect(await templateProbes("responseHeaders")).toBeGreaterThan(without);
+    expect(await templateProbes("responseHeaders", "responseBody")).toBe(0);
   });
 });
 
@@ -143,6 +146,33 @@ describe("extensionProblems for checks", () => {
     const extensions = [check("acme/a", found(), { needs: ["acme/missing"] })];
     expect(extensionProblems(extensions)).toEqual([
       '"acme/a" needs "acme/missing", which is not a check of this engine',
+    ]);
+  });
+
+  test("an optional need no check provides reads as one that found nothing", async () => {
+    let needs: Readonly<Record<string, CheckResult>> = {};
+    const reader = check(
+      "acme/reader",
+      (ctx) => {
+        needs = ctx.needs;
+        return Promise.resolve({ reflections: [] });
+      },
+      { optionalNeeds: ["acme/missing", "acme/late"] },
+    );
+    const extensions = [reader, check("acme/late", found("late"))];
+    expect(extensionProblems(extensions)).toEqual([]);
+    await scanWith(extensions);
+    expect(needs["acme/missing"]).toEqual({ reflections: [] });
+    expect(needs["acme/late"]?.reflections.map((param) => param.name)).toEqual(["late"]);
+  });
+
+  test("a cycle through an optional need is reported", () => {
+    const extensions = [
+      check("acme/a", found(), { optionalNeeds: ["acme/b"] }),
+      check("acme/b", found(), { needs: ["acme/a"] }),
+    ];
+    expect(extensionProblems(extensions)).toEqual([
+      "checks need each other: acme/a -> acme/b -> acme/a",
     ]);
   });
 

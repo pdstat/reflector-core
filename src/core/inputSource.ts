@@ -1,7 +1,7 @@
 import type { Codec } from "#core/codec";
 import type { EngineHooks } from "#core/hooks";
 import type { ProbeSpec } from "#core/http";
-import type { EngineOptions } from "#core/options";
+import type { Configurable } from "#core/extensionSettings";
 import type { RequestParameter } from "#core/types";
 
 /**
@@ -14,10 +14,13 @@ export type ValueForm = "plus" | "percent" | "decoded" | "verbatim";
 export type FoundParam = Omit<RequestParameter, "method" | "code" | "form">;
 
 /** What an input source reads besides the request. */
-export interface SourceContext {
-  readonly options: EngineOptions;
+export interface SourceContext<O = unknown, S = unknown> {
   readonly codecs: readonly Codec[];
   readonly method: string;
+  /** The source's options: the host's merged over its defaults. */
+  readonly options: O;
+  /** The source's state, kept across scans. */
+  readonly state: S;
 }
 
 /**
@@ -26,12 +29,11 @@ export interface SourceContext {
  * `sources` names each `source` its params carry, with that value's form. `inject` gets the
  * probe already encoded for the form: URL-encoded for `plus` and `percent`, raw otherwise.
  */
-export interface InputSource {
+export interface InputSource<O = unknown, S = unknown> extends Configurable<O, S> {
   readonly kind: "inputSource";
-  readonly id: string;
   readonly label: string;
   readonly sources: Readonly<Record<string, ValueForm>>;
-  enumerate(spec: ProbeSpec, ctx: SourceContext): FoundParam[];
+  enumerate(spec: ProbeSpec, ctx: SourceContext<O, S>): FoundParam[];
   inject(spec: ProbeSpec, param: RequestParameter, value: string, hooks: EngineHooks): void;
 }
 

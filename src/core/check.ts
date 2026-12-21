@@ -1,4 +1,5 @@
 import type { EnricherContext } from "#core/enricher";
+import type { Configurable } from "#core/extensionSettings";
 import type { EngineHooks } from "#core/hooks";
 import type { Exchange, ProbeSpec } from "#core/http";
 import type { ScanSdk } from "#core/scan";
@@ -12,28 +13,39 @@ export interface CheckResult {
 }
 
 /** What a check reads and probes with during one scan. */
-export interface CheckContext {
+export interface CheckContext<O = unknown, S = unknown> {
   readonly exchange: Exchange;
   /** Sends a probe through the engine's limiter; rejects once the scan is aborted. */
   send(spec: ProbeSpec): Promise<Exchange>;
   readonly capabilities: TransportCapabilities;
   readonly hooks: EngineHooks;
   readonly shouldIncludeUnconfirmed: boolean;
-  /** The results of the checks this one names in `needs`, by id. */
+  /** The results of the checks named in `needs` and `optionalNeeds`, by id. */
   readonly needs: Readonly<Record<string, CheckResult>>;
+  /** The check's options: the host's merged over its defaults. */
+  readonly options: O;
+  /** The check's state, kept across scans. */
+  readonly state: S;
 }
 
 /**
  * A detection pass over a scanned exchange (docs/adr/0025). The engine runs every check whose
  * needs have finished, in parallel; one whose `applies` is false is skipped.
  */
-export interface Check {
+export interface Check<O = unknown, S = unknown> extends Configurable<O, S> {
   readonly kind: "check";
-  readonly id: string;
   readonly label: string;
+  /** The checks this one runs after and reads; `createEngine` rejects a missing one. */
   readonly needs?: readonly string[];
-  applies?(exchange: Exchange, ctx: CheckContext): boolean;
-  run(ctx: CheckContext): Promise<CheckResult>;
+  /** As `needs`, but one the engine lacks reads as a check that found nothing. */
+  readonly optionalNeeds?: readonly string[];
+  applies?(exchange: Exchange, ctx: CheckContext<O, S>): boolean;
+  run(ctx: CheckContext<O, S>): Promise<CheckResult>;
+}
+
+/** The ids of every check `check` runs after, required or not. */
+export function allNeedsOf(check: Check): string[] {
+  return [...(check.needs ?? []), ...(check.optionalNeeds ?? [])];
 }
 
 /** Where an extension failed during a scan. */

@@ -12,16 +12,16 @@ import { fakeExchange, fakeRequest, fakeResponse, fakeSpec } from "#fakes/caido"
 import { testEngine } from "#fakes/engine";
 import { enumerateRequestParameters } from "#utils/params";
 import { encodeForSource, mutateParamValue } from "#utils/query";
-import { REQUEST_SOURCES } from "#utils/requestSources";
+import { HEADER_SOURCE_ID, PATH_SOURCE_ID, REQUEST_SOURCES } from "#utils/requestSources";
 
 const TOKEN_HEADER = "X-Token";
 const TOKEN_SOURCE = "acme/token";
-// The token and query are the only params: the built-in header and path sources are off.
-const ONLY_QUERY_AND_TOKEN = {
-  ...DEFAULT_ENGINE_OPTIONS,
-  checkRequestHeaderReflections: false,
-  checkPathSegmentReflections: false,
-};
+// Left out so the token and query are the only params.
+const LEFT_OUT: ReadonlySet<string> = new Set([HEADER_SOURCE_ID, PATH_SOURCE_ID]);
+
+function withoutHeaderAndPath<T extends { id: string }>(extensions: readonly T[]): T[] {
+  return extensions.filter((extension) => !LEFT_OUT.has(extension.id));
+}
 
 // A contributed source: the X-Token request header, a value the server reads as sent.
 function tokenSource(overrides: Partial<InputSource> = {}): InputSource {
@@ -48,7 +48,7 @@ function sdkWith(inputSources: readonly InputSource[]) {
     log,
     sdk: {
       hooks: standardHooks(log),
-      options: ONLY_QUERY_AND_TOKEN,
+      options: DEFAULT_ENGINE_OPTIONS,
       state: createEngineState(() => ({ concurrency: 1, rps: 0 })),
       codecs: testEngine.codecs,
       inputSources,
@@ -66,7 +66,7 @@ function tokenSpec(query = ""): ProbeSpec {
 
 describe("enumerating with a contributed input source", () => {
   test("its params follow the built-ins', with the method, status and declared form", () => {
-    const { sdk } = sdkWith([...REQUEST_SOURCES, tokenSource()]);
+    const { sdk } = sdkWith([...withoutHeaderAndPath(REQUEST_SOURCES), tokenSource()]);
     const params = enumerateRequestParameters(tokenSpec("?q=hello"), sdk, 201, false);
     expect(params.map((param) => [param.source, param.form])).toEqual([
       ["URL", "plus"],
@@ -88,7 +88,7 @@ describe("enumerating with a contributed input source", () => {
         throw new Error("boom");
       },
     });
-    const { sdk, log } = sdkWith([...REQUEST_SOURCES, broken]);
+    const { sdk, log } = sdkWith([...withoutHeaderAndPath(REQUEST_SOURCES), broken]);
     const params = enumerateRequestParameters(tokenSpec("?q=hello"), sdk, 200, false);
     expect(params.map((param) => param.source)).toEqual(["URL"]);
     expect(sdk.errors).toEqual([{ extension: "acme/token", stage: "enumerate", message: "boom" }]);
@@ -161,7 +161,7 @@ function echoTokenPage(token: string) {
 describe("a scan with a contributed input source", () => {
   test("finds and confirms its param's reflections, each reported with its source", async () => {
     const engine = createEngine({
-      options: ONLY_QUERY_AND_TOKEN,
+      options: DEFAULT_ENGINE_OPTIONS,
       transport: {
         capabilities: CAIDO_CAPABILITIES,
         send: (spec) =>
@@ -169,7 +169,7 @@ describe("a scan with a contributed input source", () => {
       },
       hooks: standardHooks(() => undefined),
       state: createEngineState(() => ({ concurrency: 4, rps: 0 })),
-      extensions: [...DEFAULT_EXTENSIONS, tokenSource()],
+      extensions: [...withoutHeaderAndPath(DEFAULT_EXTENSIONS), tokenSource()],
     });
     const exchange: Exchange = {
       request: fakeRequest({
