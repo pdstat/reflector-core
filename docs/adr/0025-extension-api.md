@@ -90,8 +90,8 @@ During 0.x the signatures above may change as the built-ins move onto them; they
 
 ## Consequences
 
-Steps 16 to 19 of the plan (Reflector++'s `docs/reflector-core-plan.md`) move codecs, input sources, checks, enrichers and severity onto
-these interfaces, each with an empty vuln-reflector suite diff. Reflector++ moves from deep
-imports to the package root, and maps its settings onto per-extension options. A contributed
-check is trusted code, run without a sandbox (ADR-0023), but cannot reach the limiter, the
-other extensions' state or the abort signal except through its context.
+Steps 16 to 19 of the plan (Reflector++'s `docs/reflector-core-plan.md`) move codecs, input sources,
+checks, enrichers and severity onto these interfaces, each with an empty vuln-reflector suite diff.
+Reflector++ moves from deep imports to the package root, and maps its settings onto per-extension
+options. A contributed check is trusted code, run without a sandbox (ADR-0023), but cannot reach the
+limiter, the other extensions' state or the abort signal except through its context.
