@@ -9,7 +9,12 @@ It is standard JavaScript with no Node, DOM or Caido dependency, so the same eng
 Caido, a browser extension or a CLI. The host supplies the transport that sends probes, the
 options and the hooks for logging, yielding, randomness and the clock.
 
-Not yet published: 0.1.0 is the next step (`docs/adr/0023-extract-reflector-core.md`).
+```sh
+npm install @pdstat/reflector-core
+```
+
+The package is ES modules compiled to JavaScript, with type declarations. Before 1.0.0 a minor
+version may change the API: pin an exact version.
 
 ## Use
 
@@ -36,7 +41,8 @@ const result = await engine.scan({ request, response }, { shouldIncludeUnconfirm
 ## Development
 
 `pnpm install`, then `pnpm test`, `pnpm typecheck`, `pnpm lint`. `CLAUDE.md` lists every
-command; decisions are in `docs/adr/`.
+command; decisions are in `docs/adr/`. A tag `vX.Y.Z` matching `package.json` publishes that
+version (`docs/adr/0024-publish-compiled-javascript.md`).
 
 ## License
 

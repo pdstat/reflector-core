@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 
-import Ajv2020 from "ajv/dist/2020";
+import Ajv2020 from "ajv/dist/2020.js";
 
 import { toCanonical } from "#analysis/contextMap";
 
-import { contractsDir } from "./contractsDir";
+import { contractsDir } from "./contractsDir.js";
 
 const SCHEMA_URL = new URL("reflector-data.schema.json", contractsDir());
 const BLOCK = /^<!-- REFLECTOR_DATA\n([\s\S]*)\n-->$/;

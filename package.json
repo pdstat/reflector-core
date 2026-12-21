@@ -2,26 +2,64 @@
   "name": "@pdstat/reflector-core",
   "description": "Detects HTTP parameter reflections: context, encoding and exploitability, with active probing through a host-supplied transport.",
   "license": "MIT",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pdstat/reflector-core.git"
   },
   "packageManager": "pnpm@10.34.10",
+  "files": [
+    "dist",
+    "contracts/reflector-data.schema.json"
+  ],
   "exports": {
-    "./*": "./src/*.ts",
-    "./testing/*": "./tests/*.ts"
+    "./*": {
+      "types": "./dist/src/*.d.ts",
+      "default": "./dist/src/*.js"
+    },
+    "./testing/*": {
+      "types": "./dist/tests/*.d.ts",
+      "default": "./dist/tests/*.js"
+    },
+    "./contracts/*": "./contracts/*"
   },
   "imports": {
-    "#analysis/*": "./src/analysis/*.ts",
-    "#core/*": "./src/core/*.ts",
-    "#net/*": "./src/net/*.ts",
-    "#payload/*": "./src/payload/*.ts",
-    "#stores/*": "./src/stores/*.ts",
-    "#utils/*": "./src/utils/*.ts",
-    "#fakes/*": "./tests/fakes/*.ts"
+    "#analysis/*": {
+      "reflector-core-source": "./src/analysis/*.ts",
+      "types": "./dist/src/analysis/*.d.ts",
+      "default": "./dist/src/analysis/*.js"
+    },
+    "#core/*": {
+      "reflector-core-source": "./src/core/*.ts",
+      "types": "./dist/src/core/*.d.ts",
+      "default": "./dist/src/core/*.js"
+    },
+    "#net/*": {
+      "reflector-core-source": "./src/net/*.ts",
+      "types": "./dist/src/net/*.d.ts",
+      "default": "./dist/src/net/*.js"
+    },
+    "#payload/*": {
+      "reflector-core-source": "./src/payload/*.ts",
+      "types": "./dist/src/payload/*.d.ts",
+      "default": "./dist/src/payload/*.js"
+    },
+    "#stores/*": {
+      "reflector-core-source": "./src/stores/*.ts",
+      "types": "./dist/src/stores/*.d.ts",
+      "default": "./dist/src/stores/*.js"
+    },
+    "#utils/*": {
+      "reflector-core-source": "./src/utils/*.ts",
+      "types": "./dist/src/utils/*.d.ts",
+      "default": "./dist/src/utils/*.js"
+    },
+    "#fakes/*": {
+      "reflector-core-source": "./tests/fakes/*.ts",
+      "types": "./dist/tests/fakes/*.d.ts",
+      "default": "./dist/tests/fakes/*.js"
+    }
   },
   "scripts": {
     "test": "vitest run --coverage",
@@ -29,6 +67,7 @@
     "test:mutation": "stryker run",
     "test:eslint-rules": "vitest run --root eslint-rules",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.engine.json && tsc -p scripts && tsc -p eslint-rules",
+    "build": "tsc -p tsconfig.build.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -38,6 +77,14 @@
   "dependencies": {
     "node-html-parser": "9.0.22",
     "tldts": "7.4.19"
+  },
+  "peerDependencies": {
+    "ajv": "8.20.0"
+  },
+  "peerDependenciesMeta": {
+    "ajv": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
@@ -69,5 +116,9 @@
     "overrides": {
       "tldts-core": "7.4.19"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

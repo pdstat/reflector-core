@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  ssr: { resolve: { conditions: ["reflector-core-source"] } },
   test: {
     globals: true,
     environment: "node",

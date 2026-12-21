@@ -78,6 +78,7 @@ async function browserBundleProblems(engine: Engine): Promise<string[]> {
         loader: "ts",
       },
       bundle: true,
+      conditions: ["reflector-core-source"],
       platform: "browser",
       format: "esm",
       write: false,

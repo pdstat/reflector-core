@@ -5,6 +5,7 @@ import { defineConfig } from "vitest/config";
 const INSTRUMENTED_TEST_TIMEOUT_MS = 60_000;
 
 export default defineConfig({
+  ssr: { resolve: { conditions: ["reflector-core-source"] } },
   test: {
     testTimeout: INSTRUMENTED_TEST_TIMEOUT_MS,
     globals: true,

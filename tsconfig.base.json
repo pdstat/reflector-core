@@ -12,6 +12,7 @@
     "resolveJsonModule": true,
 
     "moduleResolution": "bundler",
+    "customConditions": ["reflector-core-source"],
     "esModuleInterop": true,
     "sourceMap": true,
     "noUnusedLocals": true,

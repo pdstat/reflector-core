@@ -1,6 +1,6 @@
 import type * as Reporting from "#analysis/reporting";
 
-import { reflectorDataBlockProblems } from "./reflectorData";
+import { reflectorDataBlockProblems } from "./reflectorData.js";
 
 // Every REFLECTOR_DATA block any test builds is checked against the contract
 // (docs/adr/0011-contract-tests.md); the test that built a bad one fails.
