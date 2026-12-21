@@ -27,6 +27,7 @@ every built module by the package's name.
 
 A tag `vX.Y.Z` that matches `package.json` runs `.github/workflows/release.yml`, which tests,
 builds, checks the package and runs `npm publish` with provenance.
+npm trusts that workflow (trusted publishing), so no npm token is stored in the repo.
 
 ## Alternatives considered
 
