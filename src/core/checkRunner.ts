@@ -93,14 +93,14 @@ function startedRun(run: ChecksRun, check: Check): Promise<CheckResult | undefin
 
 /**
  * Runs `checks` on `exchange`, each once the checks it needs have finished, and resolves to
- * their results in list order; a check that did not apply or failed gives nothing.
+ * their results by id, in list order; a check that did not apply or failed gives nothing.
  */
 export async function runChecks(
   checks: readonly Check[],
   exchange: Exchange,
   sdk: ScanSdk,
   shouldIncludeUnconfirmed: boolean,
-): Promise<CheckResult[]> {
+): Promise<Map<string, CheckResult>> {
   const run: ChecksRun = {
     exchange,
     sdk,
@@ -109,5 +109,5 @@ export async function runChecks(
     started: new Map(),
   };
   const results = await Promise.all(checks.map((check) => startedRun(run, check)));
-  return results.map((result) => result ?? NOTHING);
+  return new Map(checks.map((check, index) => [check.id, results[index] ?? NOTHING]));
 }

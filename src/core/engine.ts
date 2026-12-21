@@ -13,12 +13,9 @@ import type { EngineOptions } from "#core/options";
 import { abortReason, isScanAborted, type Scan, type ScanSdk } from "#core/scan";
 import type { EngineState } from "#core/state";
 import type { Transport } from "#core/transport";
-import type { AnalyzedReflectedParameter, RequestParameter } from "#core/types";
-import { checkBodyReflections } from "#analysis/bodyReflection/bodyReflection";
-import { checkHeaderReflections } from "#analysis/headerReflection";
+import type { AnalyzedReflectedParameter } from "#core/types";
 import { applyBodyContext } from "#analysis/contentType";
-import { checkSsti } from "#analysis/ssti";
-import { isBodyScanWanted } from "#analysis/checks";
+import { BODY_CHECK_ID, HEADER_CHECK_ID } from "#analysis/checks";
 import { applyCacheability } from "#analysis/cache";
 import {
   isJsonpCallback,
@@ -113,9 +110,11 @@ async function scanExchange(
   const scan = config.state.limiter.beginScan(config.hooks.log);
   followHostSignal(scan, options.signal);
   const sdk = scanSdk(config, scan);
-  const results = await awaitScans(
-    startScans(exchange, sdk, options.shouldIncludeUnconfirmed, checksOf(config.extensions)),
+  const results = await runScanChecks(
+    exchange,
     sdk,
+    options.shouldIncludeUnconfirmed,
+    checksOf(config.extensions),
   );
   const outcome = { scanId: scan.id, cspAllowedJsonp, errors: sdk.errors };
   // A probe failure can be swallowed inside the checks, so the scan's own flag is the
@@ -162,77 +161,45 @@ function scanSdk(config: EngineConfig, scan: Scan): ScanSdk {
   };
 }
 
-interface StartedScans {
-  scans: [Promise<Found>, Promise<Found>];
-  checks: Promise<CheckResult[]>;
-  exchange: Exchange;
-  // Params the header and body scans saw reflected, for the server-side template probe and
-  // the Content-Type body context.
-  headerEchoed: RequestParameter[];
-  bodyEchoed: RequestParameter[];
-}
-
-function startScans(
+// Undefined when a probe aborted the scan.
+async function runScanChecks(
   exchange: Exchange,
   sdk: ScanSdk,
   shouldIncludeUnconfirmed: boolean,
   checks: readonly Check[],
-): StartedScans {
-  const { request, response } = exchange;
-  const headerEchoed: RequestParameter[] = [];
-  const bodyEchoed: RequestParameter[] = [];
-
-  // Header reflections are scanned whatever the content type, unless disabled.
-  const shouldCheckHeaders = sdk.options.checkResponseHeaderReflections;
-  const headerScan: Promise<Found> = shouldCheckHeaders
-    ? checkHeaderReflections(request, response, sdk, headerEchoed)
-    : Promise.resolve([]);
-
-  const isBodyScanned = isBodyScanWanted(exchange, sdk.options);
-  if (!isBodyScanned) {
-    sdk.hooks.log(
-      "[Reflector++] Body reflection scan skipped due to gating checks; header results retained.",
-    );
-  }
-  const bodyScan: Promise<Found> = isBodyScanned
-    ? checkBodyReflections(exchange, sdk, shouldIncludeUnconfirmed, bodyEchoed)
-    : Promise.resolve([]);
-
-  return {
-    scans: [headerScan, bodyScan],
-    checks: runChecks(checks, exchange, sdk, shouldIncludeUnconfirmed),
-    exchange,
-    headerEchoed,
-    bodyEchoed,
-  };
-}
-
-// Undefined when a probe aborted the scan.
-async function awaitScans(started: StartedScans, sdk: ScanSdk): Promise<Found[] | undefined> {
-  const { exchange, headerEchoed, bodyEchoed } = started;
+): Promise<Found[] | undefined> {
   try {
-    const [[headerRaw, bodyFound], checked] = await Promise.all([
-      Promise.all(started.scans),
-      started.checks,
-    ]);
-    const headerFound = await applyBodyContext(
-      sdk,
-      exchange.request,
-      headerRaw,
-      { header: headerEchoed, body: bodyEchoed },
-      bodyFound,
-    );
-    const sstiFound = await checkSsti(exchange.request, exchange.response, sdk, [
-      ...headerEchoed,
-      ...bodyEchoed,
-    ]);
-    return [headerFound, bodyFound, sstiFound, ...checked.map((result) => result.reflections)];
+    const results = await runChecks(checks, exchange, sdk, shouldIncludeUnconfirmed);
+    const header = results.get(HEADER_CHECK_ID);
+    if (header !== undefined) {
+      results.set(HEADER_CHECK_ID, await withBodyContext(sdk, exchange, header, results));
+    }
+    return [...results.values()].map((result) => result.reflections);
   } catch (error) {
     if (!isScanAborted(error)) {
       throw error;
     }
     return undefined;
   }
+}
+
+// The header check's reflections graded by what the body shows, such as a reflected
+// Content-Type or Content-Disposition that turns the body into markup.
+async function withBodyContext(
+  sdk: ScanSdk,
+  exchange: Exchange,
+  header: CheckResult,
+  results: ReadonlyMap<string, CheckResult>,
+): Promise<CheckResult> {
+  const body = results.get(BODY_CHECK_ID);
+  const reflections = await applyBodyContext(
+    sdk,
+    exchange.request,
+    header.reflections,
+    { header: header.echoed ?? [], body: body?.echoed ?? [] },
+    body?.reflections ?? [],
+  );
+  return { ...header, reflections };
 }
 
 // How each reflection is delivered and cached, and the JSONP callbacks a later CSP can use.

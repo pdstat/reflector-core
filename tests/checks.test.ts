@@ -11,8 +11,31 @@ import { fakeExchange, fakeRequest, fakeResponse } from "#fakes/caido";
 
 const PAGE = "<html><body><p>nothing echoed here</p></body></html>";
 
-function page() {
-  return fakeResponse({ body: PAGE, headers: { "Content-Type": ["text/html"] } });
+interface ScanSetup {
+  sent?: ProbeSpec[];
+  signal?: AbortSignal;
+  query?: string;
+  body?: string;
+  // The probe responses echo the `q` param, as the scanned one does.
+  isEchoing?: boolean;
+  // Every response also names a download after `q`.
+  isNamingDownload?: boolean;
+}
+
+function queryValue(query: string): string {
+  return new URLSearchParams(query).get("q") ?? "";
+}
+
+function echoOf(spec: ProbeSpec): string {
+  return `<html><body><p>${queryValue(spec.getQuery())}</p></body></html>`;
+}
+
+function page(body = PAGE, download?: string) {
+  const headers: Record<string, string[]> = { "Content-Type": ["text/html"] };
+  if (download !== undefined) {
+    headers["Content-Disposition"] = [`attachment; filename="${download}.csv"`];
+  }
+  return fakeResponse({ body, headers });
 }
 
 function finding(name: string): AnalyzedReflectedParameter {
@@ -27,18 +50,20 @@ function found(...names: string[]): Check["run"] {
   return () => Promise.resolve({ reflections: names.map(finding) });
 }
 
-function scanWith(
-  extensions: readonly Extension[],
-  sent: ProbeSpec[] = [],
-  signal?: AbortSignal,
-): Promise<ScanResult> {
+function scanWith(extensions: readonly Extension[], setup: ScanSetup = {}): Promise<ScanResult> {
+  const { sent = [], signal, query = "", body = PAGE, isEchoing = false } = setup;
+  function download(from: string): string | undefined {
+    return setup.isNamingDownload === true ? queryValue(from) : undefined;
+  }
   const engine = createEngine({
     options: DEFAULT_ENGINE_OPTIONS,
     transport: {
       capabilities: CAIDO_CAPABILITIES,
       send: (spec) => {
         sent.push(spec);
-        return Promise.resolve(fakeExchange(page()));
+        return Promise.resolve(
+          fakeExchange(page(isEchoing ? echoOf(spec) : body, download(spec.getQuery()))),
+        );
       },
     },
     hooks: standardHooks(() => undefined),
@@ -46,8 +71,8 @@ function scanWith(
     extensions,
   });
   const exchange: Exchange = {
-    request: fakeRequest({ url: "http://checks.example/page" }),
-    response: page(),
+    request: fakeRequest({ url: `http://checks.example/page${query}` }),
+    response: page(body, download(query)),
   };
   return engine.scan(exchange, { shouldIncludeUnconfirmed: false, ...(signal ? { signal } : {}) });
 }
@@ -125,7 +150,7 @@ describe("running checks", () => {
       await ctx.send(spec);
       return { reflections: [] };
     });
-    await scanWith([prober], sent);
+    await scanWith([prober], { sent });
     expect(sent.map((spec) => spec.getQuery())).toEqual(["probe=1"]);
   });
 
@@ -136,13 +161,58 @@ describe("running checks", () => {
       await ctx.send(ctx.exchange.request.toSpec());
       return { reflections: [finding("late")] };
     });
-    const result = await scanWith([prober], [], host.signal);
+    const result = await scanWith([prober], { signal: host.signal });
     expect(result).toMatchObject({ status: "aborted", errors: [] });
   });
 
   test("scanSdkOf refuses a context the engine did not make", () => {
     const foreign = { needs: {} } as unknown as CheckContext;
     expect(() => scanSdkOf(foreign)).toThrow("This check needs a context made by the engine");
+  });
+});
+
+// The scanned page and every probe response echo `q` in the body.
+const ECHO: ScanSetup = {
+  query: "?q=zqvechoed",
+  body: "<html><body><p>zqvechoed</p></body></html>",
+  isEchoing: true,
+};
+
+describe("the engine's own checks", () => {
+  function reader(seen: Array<Readonly<Record<string, CheckResult>>>): Check {
+    return check(
+      "acme/reader",
+      (ctx) => {
+        seen.push(ctx.needs);
+        return Promise.resolve({ reflections: [] });
+      },
+      { needs: ["responseHeaders", "responseBody"] },
+    );
+  }
+
+  test("a check that needs them sees the params the body echoed", async () => {
+    const seen: Array<Readonly<Record<string, CheckResult>>> = [];
+    const result = await scanWith([...DEFAULT_EXTENSIONS, reader(seen)], ECHO);
+    expect(result.errors).toEqual([]);
+    expect(seen[0]?.["responseBody"]?.echoed?.map((param) => param.key)).toEqual(["q"]);
+    expect(seen[0]?.["responseHeaders"]?.echoed).toEqual([]);
+  });
+
+  test("a header reflection is graded by what the body echoes", async () => {
+    const result = await scanWith(DEFAULT_EXTENSIONS, { ...ECHO, isNamingDownload: true });
+    const contexts =
+      result.status === "complete" ? result.reflections.map((param) => param.context) : [];
+    expect(contexts).toContain("Content-Disposition Control (filename, body reflection)");
+  });
+
+  test("leaving out the body check also needs the template check left out", async () => {
+    const withoutBody = DEFAULT_EXTENSIONS.filter((extension) => extension.id !== "responseBody");
+    expect(extensionProblems(withoutBody)).toEqual([
+      '"ssti" needs "responseBody", which is not a check of this engine',
+    ]);
+    const neither = withoutBody.filter((extension) => extension.id !== "ssti");
+    const result = await scanWith(neither, ECHO);
+    expect(result).toMatchObject({ status: "complete", errors: [] });
   });
 });
 

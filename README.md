@@ -52,7 +52,8 @@ so far:
   one, with the form the server reads the value in.
 - Checks (`src/core/check.ts`): detection passes over the scanned exchange, run in parallel once
   the checks each one `needs` have finished. A check that throws is recorded in
-  `result.errors` and the scan goes on without it.
+  `result.errors` and the scan goes on without it. The engine's own are `responseHeaders`,
+  `responseBody`, `ssti` (which needs the first two), `inputSources` and `cacheHeaders`.
 
 ## Development
 
