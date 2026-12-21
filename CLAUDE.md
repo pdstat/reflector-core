@@ -1,0 +1,102 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+reflector-core (`@pdstat/reflector-core`) is the detection and probing engine of Reflector++
+(https://github.com/pdstat/CaidoReflectorPP), a Caido plugin: it finds HTTP parameter
+reflections, resolves their context, detects encodings and confirms breakouts with probes. It
+runs in any JavaScript host; the host supplies the transport, options and hooks
+(`docs/adr/0023-extract-reflector-core.md`).
+
+## Commands
+
+```bash
+pnpm install
+
+# Committed tests with coverage; when coverage rises, the thresholds in vitest.config.ts are
+# rewritten to the new floor: commit them (docs/adr/0020)
+pnpm test
+
+# A single test file
+npx vitest run tests/<filename>.test.ts
+
+# Type-check (tests, the engine under tsconfig.engine.json, scripts, lint rules), lint, format
+pnpm typecheck
+pnpm lint
+pnpm format:check
+
+# Unused files, exports and dependencies (knip), duplicated source (jscpd)
+pnpm knip
+pnpm duplication
+
+# src/ imports nothing host-specific and bundles for a browser
+node scripts/check-engine.ts
+
+# The project's own lint rules (eslint-rules/)
+pnpm test:eslint-rules
+
+# Property tests with random seeds, as the weekly job does
+FC_SEED=random FC_NUM_RUNS=10000 pnpm test:properties
+
+# Mutation-test the deterministic core, then check each file's score against
+# mutation-thresholds.json; --ratchet raises thresholds
+pnpm test:mutation && node scripts/check-mutation-scores.ts
+
+# Install the git hooks, once per clone
+prek install
+```
+
+## Decisions and CI
+
+Decisions about tooling, structure and conventions are Architecture Decision Records in
+`docs/adr/`; read the relevant one before changing what it covers, and add a new one to change
+a decision. Conventions that a linter, hook or CI job enforces are not repeated here: the CI jobs
+are in `.github/workflows/ci.yml` (docs/adr/0014), the hooks in `.pre-commit-config.yaml`.
+
+## Layout
+
+- `src/core/` — the API: `engine.ts` (`createEngine`, `scan`), `transport.ts`, `scan.ts`,
+  `options.ts`, `hooks.ts`, `state.ts`, the request interfaces (`http.ts`), types, constants
+- `src/analysis/` — detection: body reflection (`bodyReflection/`), headers, input sources,
+  cache, SSTI, CRLF, JSONP, scoring and the markdown report (`reporting.ts`)
+- `src/payload/` — context detection and probe payloads for HTML, JS and JSON responses
+- `src/net/` — the per-domain probe limiter
+- `src/stores/`, `src/utils/` — tested-param stores held in `EngineState`, helpers
+- `tests/` — Vitest tests; `tests/fakes/` and `tests/replay/` (the replay harness and its
+  fixtures) are exported as `@pdstat/reflector-core/testing/*` for hosts' tests
+- `contracts/` — the REFLECTOR_DATA schema and the context corpus
+
+`src/` uses no Node, DOM or Caido API and imports only itself and browser-safe packages
+(`node-html-parser`, `tldts`); `engine-globals.d.ts` declares the host globals it uses.
+Source is imported through `package.json` `imports`, such as `#analysis/contextMap`
+(docs/adr/0016).
+
+## Testing
+
+Vitest with `describe`/`it`/`expect`/`vi` as globals. Property tests (`tests/*.property.test.ts`,
+docs/adr/0010) run with one fixed seed in every run, set in `tests/fastCheckSetup.ts`; a weekly
+job runs them with random seeds. Mutation tests (docs/adr/0009) run Stryker over the files in
+`stryker.config.json`, weekly and on demand, in the shards `mutation-shards.json` defines. On
+WSL, run Stryker from a checkout on the Linux filesystem: under `/mnt/` it times out.
+
+Contract tests (docs/adr/0011) guard the outputs other programs read:
+
+- Every `REFLECTOR_DATA` block a test builds is validated against
+  `contracts/reflector-data.schema.json` by `tests/contracts/setup.ts`. A field or value change
+  means a schema change in the same PR.
+- `contracts/context-corpus/expected.json` holds the context of each case in `cases.json`. When
+  detection changes a context, `tests/contracts/contextCorpus.test.ts` fails; rewrite the file
+  with `npx vitest run tests/contracts -u` and review its diff.
+
+Reflector++ runs this engine against its deliberately vulnerable test server (vuln-reflector)
+and its real-traffic fixtures: a detection change is checked there before release.
+
+## Context detection is mirrored in param-repeater
+
+param-repeater (https://github.com/pdstat/param-repeater) labels reflections with this engine's
+canonical context names, using a Java port of `payload/responseBodyPayloadGenerator.ts`,
+`analysis/bodyReflection/contextResolution.ts`, `analysis/contextMap.ts`,
+`analysis/bodyReflection/context.ts` and `payload/jsResponseBodyPayloadGenerator.ts`. When a
+change moves a context, the context corpus test fails; its diff is what to tell that side.

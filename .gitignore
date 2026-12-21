@@ -1,0 +1,7 @@
+node_modules/
+coverage/
+reports/
+.DS_Store
+# Local real-traffic fixtures (never commit real traffic)
+tests/replay/fixtures/real/
+.claude/

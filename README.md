@@ -1,0 +1,43 @@
+# reflector-core
+
+The detection and probing engine of [Reflector++](https://github.com/pdstat/CaidoReflectorPP):
+it finds where the parameters of an HTTP request are reflected in the response, works out the
+context of each reflection (HTML, attribute, script, JSON, header and more) and how the server
+encodes it, and confirms what an attacker can break out with by sending probes.
+
+It is standard JavaScript with no Node, DOM or Caido dependency, so the same engine can run in
+Caido, a browser extension or a CLI. The host supplies the transport that sends probes, the
+options and the hooks for logging, yielding, randomness and the clock.
+
+Not yet published: 0.1.0 is the next step (`docs/adr/0023-extract-reflector-core.md`).
+
+## Use
+
+Requests and responses are objects with the narrow method interfaces in `src/core/http.ts`.
+Until the public entry point is added, modules are imported by path:
+
+```ts
+import { createEngine } from "@pdstat/reflector-core/core/engine";
+import { standardHooks } from "@pdstat/reflector-core/core/hooks";
+import { DEFAULT_ENGINE_OPTIONS } from "@pdstat/reflector-core/core/options";
+import { createEngineState } from "@pdstat/reflector-core/core/state";
+
+const engine = createEngine({
+  options: DEFAULT_ENGINE_OPTIONS,
+  transport, // { capabilities, send(spec, { signal, timeouts }) }
+  hooks: standardHooks(console.log),
+  state: createEngineState(() => ({ concurrency: 2, rps: 5 })),
+});
+const result = await engine.scan({ request, response }, { shouldIncludeUnconfirmed: false });
+```
+
+`result.status` is `complete`, with every reflection found, or `aborted`, with the reason.
+
+## Development
+
+`pnpm install`, then `pnpm test`, `pnpm typecheck`, `pnpm lint`. `CLAUDE.md` lists every
+command; decisions are in `docs/adr/`.
+
+## License
+
+MIT

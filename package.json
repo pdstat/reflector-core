@@ -1,9 +1,15 @@
 {
   "name": "@pdstat/reflector-core",
+  "description": "Detects HTTP parameter reflections: context, encoding and exploitability, with active probing through a host-supplied transport.",
   "license": "MIT",
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pdstat/reflector-core.git"
+  },
+  "packageManager": "pnpm@10.34.10",
   "exports": {
     "./*": "./src/*.ts",
     "./testing/*": "./tests/*.ts"
@@ -21,20 +27,47 @@
     "test": "vitest run --coverage",
     "test:properties": "vitest run .property.",
     "test:mutation": "stryker run",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.engine.json"
+    "test:eslint-rules": "vitest run --root eslint-rules",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.engine.json && tsc -p scripts && tsc -p eslint-rules",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "knip": "knip",
+    "duplication": "jscpd"
   },
   "dependencies": {
     "node-html-parser": "9.0.22",
     "tldts": "7.4.19"
   },
   "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@eslint/js": "10.0.1",
     "@fast-check/vitest": "0.6.2",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "22.20.8",
+    "@typescript-eslint/rule-tester": "8.76.0",
+    "@typescript-eslint/utils": "8.76.0",
     "@vitest/coverage-v8": "5.1.2",
+    "@vitest/eslint-plugin": "1.6.27",
     "ajv": "8.20.0",
+    "esbuild": "0.24.2",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-import-x": "4.20.2",
+    "eslint-plugin-sonarjs": "4.2.3",
+    "globals": "17.15.0",
+    "jiti": "2.7.0",
+    "jscpd": "5.4.3",
+    "knip": "6.56.2",
+    "prettier": "3.10.3",
     "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"
+  },
+  "pnpm": {
+    "overrides": {
+      "tldts-core": "7.4.19"
+    }
   }
 }

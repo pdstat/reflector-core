@@ -1,0 +1,52 @@
+# Install once per clone with `prek install`. CI runs the same hooks through prek-action.
+repos:
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+    hooks:
+      - id: actionlint
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # v1.33.1
+    hooks:
+      - id: zizmor
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier
+        entry: pnpm exec prettier --write --ignore-unknown
+        language: system
+        types: [text]
+      - id: eslint
+        name: eslint
+        entry: pnpm exec eslint
+        language: system
+        files: \.ts$
+      - id: duplication
+        name: jscpd
+        entry: pnpm exec jscpd
+        language: system
+        pass_filenames: false
+        files: \.ts$
+      - id: check-comments
+        name: no history or long comments added
+        entry: node scripts/check-comments.ts --staged
+        language: system
+        pass_filenames: false
+        files: \.ts$
+      - id: check-no-js
+        name: no committed JavaScript
+        entry: node scripts/check-no-js.ts
+        language: system
+        pass_filenames: false
+        files: \.(c|m)?js$
+      - id: check-engine
+        name: engine stays host-agnostic
+        entry: node scripts/check-engine.ts
+        language: system
+        pass_filenames: false
+        files: ^(src/|tsconfig\.engine\.json$|engine-globals\.d\.ts$|scripts/check-engine\.ts$)
+      - id: check-adrs
+        name: ADR format
+        entry: node scripts/check-adrs.ts
+        language: system
+        pass_filenames: false
+        files: ^(docs/adr/|scripts/check-adrs\.ts$)
