@@ -21,7 +21,7 @@ extensions as a list; an engine never changes after it is created. The core expo
 `DEFAULT_EXTENSIONS`, its own checks, enrichers, sources, codecs and rules: an integrator
 passes it, adds to it or filters it by id. Nothing is registered implicitly.
 
-**Ids.** Every extension has an id: plain for the core's (`body`, `ssti`, `cacheability`),
+**Ids.** Every extension has an id: plain for the core's (`responseBody`, `ssti`, `cacheability`),
 `owner/name` for a contributed one (`acme/graphql`). The id keys the extension's options, its
 state and its errors. `createEngine` rejects a duplicate id.
 
@@ -43,7 +43,8 @@ state, `shouldIncludeUnconfirmed`, and `needs`: the results of the checks it nam
 runs every check whose needs are met in parallel, and rejects a missing or circular need at
 `createEngine`. `applies` is the check's own gate; the core exports the body gate it uses
 today as a helper. A check that does not apply is skipped, not reported. `ScanSdk` stays
-internal.
+internal. The Content-Type body context stays an engine step after the checks: it grades the
+`responseHeaders` reflections by the params `responseHeaders` and `responseBody` saw echoed.
 
 **Enricher.** `{ id, enrich(reflections, ctx) }`, run in list order, each on the previous one's
 output. It may change or add fields of a reflection, never drop or add one: the engine compares
