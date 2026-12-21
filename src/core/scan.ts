@@ -1,6 +1,7 @@
 import type { ExtensionError } from "#core/check";
 import type { CodecSdk } from "#core/codec";
 import type { InputSourceSdk } from "#core/inputSource";
+import type { ExtensionSettingsSdk } from "#core/extensionSettings";
 import type { EngineHooks } from "#core/hooks";
 import type { Exchange, ProbeSpec } from "#core/http";
 import type { EngineOptions } from "#core/options";
@@ -71,7 +72,7 @@ export function isScanAborted(error: unknown): error is ScanAbortedError {
 }
 
 /** What a scan's analysis code uses: the hooks, the options, the state, and probes. */
-export interface ScanSdk extends CodecSdk, InputSourceSdk {
+export interface ScanSdk extends CodecSdk, InputSourceSdk, ExtensionSettingsSdk {
   hooks: EngineHooks;
   options: EngineOptions;
   state: EngineState;

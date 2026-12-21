@@ -434,7 +434,7 @@ export async function runFixture(fixture: ReplayFixture): Promise<ReplayResult> 
   const reflected: RequestParameter[] = [];
   const body = await checkBodyReflections({ request, response }, sdk, false, reflected);
   const header = await checkHeaderReflections(request, response, sdk, reflected);
-  const ssti = await checkSsti(request, response, sdk, reflected);
+  const ssti = await checkSsti(request, response, sdk, reflected, new Set());
   // The finding data run() would build from these, so tests/contracts/setup.ts checks every
   // fixture's findings against the REFLECTOR_DATA contract.
   const found = [...body, ...header, ...ssti];

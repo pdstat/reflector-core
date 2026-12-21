@@ -61,7 +61,8 @@ are in `.github/workflows/ci.yml` (docs/adr/0014), the hooks in `.pre-commit-con
 ## Layout
 
 - `src/core/` — the API: `engine.ts` (`createEngine`, `scan`), `transport.ts`, `scan.ts`,
-  `options.ts`, `hooks.ts`, `state.ts`, `extensions.ts` (`DEFAULT_EXTENSIONS`), `codec.ts`,
+  `options.ts`, `hooks.ts`, `state.ts`, `extensions.ts` (`DEFAULT_EXTENSIONS`),
+  `extensionSettings.ts` (their options and state), `codec.ts`,
   `inputSource.ts`, `check.ts` and `enricher.ts` (enrichers and severity rules) with their
   runners, the request interfaces (`http.ts`), types, constants
 - `src/analysis/` — detection: body reflection (`bodyReflection/`), headers, input sources,

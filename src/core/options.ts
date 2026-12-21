@@ -6,12 +6,6 @@ export interface EngineOptions {
   extendedProbes: boolean;
   /** Scan standalone JavaScript responses (JSONP), not only HTML-like ones. */
   checkJsResponseReflections: boolean;
-  /** Scan response headers for reflections. */
-  checkResponseHeaderReflections: boolean;
-  /** Probe request headers (Referer, User-Agent, custom ones) as parameters. */
-  checkRequestHeaderReflections: boolean;
-  /** Probe path segments as parameters. */
-  checkPathSegmentReflections: boolean;
   /** Content types whose bodies are scanned. A body with no content type is scanned unless
    *  the response sends `X-Content-Type-Options: nosniff`. */
   noSniffContentTypes: readonly string[];
@@ -21,9 +15,6 @@ export interface EngineOptions {
 export const DEFAULT_ENGINE_OPTIONS: Readonly<EngineOptions> = Object.freeze({
   extendedProbes: true,
   checkJsResponseReflections: true,
-  checkResponseHeaderReflections: true,
-  checkRequestHeaderReflections: true,
-  checkPathSegmentReflections: true,
   noSniffContentTypes: Object.freeze([
     "text/html",
     "application/xhtml+xml",

@@ -2,6 +2,7 @@ import type { HttpRequest, ProbeSpec } from "#core/http";
 import type { ExtensionError } from "#core/check";
 import { recordExtensionError } from "#core/checkRunner";
 import type { FoundParam, InputSource, InputSourceSdk, SourceContext } from "#core/inputSource";
+import { optionsOf, stateOf, type ExtensionSettingsSdk } from "#core/extensionSettings";
 import type { OptionsSdk } from "#core/options";
 import { CODEC_IDS, type Codec, type CodecSdk } from "#core/codec";
 import type { ParamSource, RequestParameter } from "#core/types";
@@ -391,10 +392,7 @@ function isHeaderSkipped(lower: string): boolean {
 }
 
 /** Request headers reflected in the response body: the usual suspects, then any custom ones. */
-export function headerParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
-  if (!ctx.options.checkRequestHeaderReflections) {
-    return [];
-  }
+export function headerParams(spec: ProbeSpec): FoundParam[] {
   const names = [
     ...CHECKED_REQUEST_HEADERS,
     ...Object.keys(spec.getHeaders()).filter((name) => !isHeaderSkipped(name.toLowerCase())),
@@ -422,10 +420,7 @@ function isSegmentSkipped(seg: string): boolean {
 }
 
 /** The path's segments, but for short, numeric and structural ones. */
-export function pathParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
-  if (!ctx.options.checkPathSegmentReflections) {
-    return [];
-  }
+export function pathParams(spec: ProbeSpec): FoundParam[] {
   const segments = spec.getPath().split("/").filter(Boolean);
   const found: FoundParam[] = [];
   for (const [index, segment] of segments.entries()) {
@@ -441,7 +436,8 @@ export function pathParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
 type EnumerationSdk = OptionsSdk &
   StateSdk &
   CodecSdk &
-  InputSourceSdk & { errors?: ExtensionError[] };
+  InputSourceSdk &
+  Partial<ExtensionSettingsSdk> & { errors?: ExtensionError[] };
 
 interface Enumeration {
   spec: ProbeSpec;
@@ -458,7 +454,12 @@ function paramsOf(run: Enumeration, inputSource: InputSource): RequestParameter[
   const { sdk, method, code } = run;
   let found: FoundParam[];
   try {
-    found = inputSource.enumerate(run.spec, { options: sdk.options, codecs: sdk.codecs, method });
+    found = inputSource.enumerate(run.spec, {
+      codecs: sdk.codecs,
+      method,
+      options: optionsOf(inputSource, sdk),
+      state: stateOf(inputSource, sdk.state),
+    });
   } catch (error) {
     recordExtensionError(sdk, inputSource.id, "enumerate", error);
     return [];

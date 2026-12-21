@@ -16,6 +16,7 @@ let state = createEngineState(() => limits);
 
 const CODECS = codecsOf(DEFAULT_EXTENSIONS);
 const INPUT_SOURCES: readonly InputSource[] = inputSourcesOf(DEFAULT_EXTENSIONS);
+let leftOut: ReadonlySet<string> = new Set();
 // The params the engine's checks add, which no input source declares.
 const CHECK_FORMS: Readonly<Record<string, ValueForm>> = { ParamName: "plus", RawUrl: "verbatim" };
 
@@ -40,8 +41,19 @@ export function codec(codecId: string): Codec {
 export const testEngine = {
   /** The built-in codecs, as createEngine passes DEFAULT_EXTENSIONS to a scan. */
   codecs: CODECS,
-  /** The built-in input sources, as createEngine passes DEFAULT_EXTENSIONS to a scan. */
-  inputSources: INPUT_SOURCES,
+  /** The input sources in force: the built-in ones but those left out. */
+  get inputSources(): readonly InputSource[] {
+    return INPUT_SOURCES.filter((inputSource) => !leftOut.has(inputSource.id));
+  },
+  /** The ids of the extensions in force: DEFAULT_EXTENSIONS but those left out. */
+  get extensionIds(): ReadonlySet<string> {
+    const kept = DEFAULT_EXTENSIONS.filter((extension) => !leftOut.has(extension.id));
+    return new Set(kept.map((extension) => extension.id));
+  },
+  /** Scans from now on without the built-in extensions of these ids. */
+  leaveOut(...ids: string[]): void {
+    leftOut = new Set(ids);
+  },
   /** The options in force, read live by fakeScanSdk. */
   get options(): EngineOptions {
     return options;

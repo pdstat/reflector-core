@@ -163,12 +163,14 @@ describe("checkSsti", () => {
     const params: RequestParameter[] = [
       { key: "q", value: "1", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
     ];
-    await checkSsti(request, response, sdk, params);
+    const probed = new Set<string>();
+    await checkSsti(request, response, sdk, params, probed);
     expect(sends).toBe(1);
-    await checkSsti(request, response, sdk, params);
+    await checkSsti(request, response, sdk, params, probed);
     expect(sends).toBe(1);
     scan.abort("test");
-    await checkSsti(request, response, { ...sdk, scan: createScan(2, 0, () => undefined) }, params);
+    const next = { ...sdk, scan: createScan(2, 0, () => undefined) };
+    await checkSsti(request, response, next, params, probed);
     expect(sends).toBe(2);
   });
 });

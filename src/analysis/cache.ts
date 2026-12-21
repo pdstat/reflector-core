@@ -1,6 +1,6 @@
 import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
 import { SOURCE, type AnalyzedReflectedParameter, type RequestParameter } from "#core/types";
-import type { EngineOptions } from "#core/options";
+import { HEADER_SOURCE_ID } from "#utils/requestSources";
 import { isScanAborted, type ScanSdk, whenAborted } from "#core/scan";
 import { buildEndpoint } from "#utils/http";
 import { addPair } from "#utils/query";
@@ -318,8 +318,9 @@ async function probeFound(
   }));
 }
 
-function isCacheProbingOn(options: EngineOptions): boolean {
-  return options.extendedProbes && options.checkRequestHeaderReflections;
+// The forwarding headers are request headers: probed only when the engine probes those.
+function isCacheProbingOn(sdk: ScanSdk): boolean {
+  return sdk.options.extendedProbes && sdk.extensionIds.has(HEADER_SOURCE_ID);
 }
 
 // Only a GET is probed, and only when its body or headers are scanned.
@@ -327,21 +328,22 @@ function isProbeable(method: string, scan: { body: boolean; headers: boolean }):
   return method === GET && (scan.body || scan.headers);
 }
 
-// `scan` says which of the probe response's body and headers to look at, as for the request.
+// `scan` says which of the probe response's body and headers to look at, as for the request;
+// `probed` holds the endpoints already probed, kept across scans.
 export async function checkCacheHeaders(
   request: HttpRequest,
   sdk: ScanSdk,
   shouldLogUnconfirmed: boolean,
   scan: { body: boolean; headers: boolean },
+  probed: Set<string>,
 ): Promise<AnalyzedReflectedParameter[]> {
-  if (!isCacheProbingOn(sdk.options)) {
+  if (!isCacheProbingOn(sdk)) {
     return [];
   }
   if (!isProbeable(request.getMethod(), scan)) {
     return [];
   }
   const endpoint = buildEndpoint(request);
-  const probed = sdk.state.cacheEndpoints;
   if (probed.has(endpoint)) {
     return [];
   }

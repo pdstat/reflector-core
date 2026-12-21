@@ -253,7 +253,6 @@ describe("second pass through the body scan", () => {
   });
 
   test("a request-header value takes no alternates", async () => {
-    testEngine.setOptions({ checkRequestHeaderReflections: true });
     const sent: string[] = [];
     const fixtureCase = fixture(
       "hdr",

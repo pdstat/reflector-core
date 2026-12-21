@@ -168,7 +168,7 @@ describe("checkInputSources on a cache that ignores the query", () => {
     const visited = fakeRequest({ url: "http://c2.test/p?rg=visitval" });
     const { sdk, sent, prime } = site({ key: "unkeyed" });
     prime("rg=visitval");
-    const out = await checkInputSources(visited, sdk, false);
+    const out = await checkInputSources(visited, sdk, false, new Set());
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({
       name: "(raw query)",
@@ -184,7 +184,7 @@ describe("checkInputSources on a cache that ignores the query", () => {
   test("without a cache in front, a page echoing the raw query is not called unkeyed", async () => {
     const visited = fakeRequest({ url: "http://c3.test/p?rg=visitval" });
     const { sdk } = site({ key: "none" });
-    const out = await checkInputSources(visited, sdk, false);
+    const out = await checkInputSources(visited, sdk, false, new Set());
     expect(out.every((finding) => finding.rawQueryCache !== "unkeyed")).toBe(true);
   });
 });

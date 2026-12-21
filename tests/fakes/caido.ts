@@ -142,7 +142,13 @@ export function fakeScanSdk(
 ): ScanSdk {
   return {
     codecs: testEngine.codecs,
-    inputSources: testEngine.inputSources,
+    get inputSources() {
+      return testEngine.inputSources;
+    },
+    get extensionIds() {
+      return testEngine.extensionIds;
+    },
+    extensionOptions: new Map(),
     errors: [],
     hooks: standardHooks(log),
     requests: { send },

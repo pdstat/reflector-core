@@ -1,3 +1,4 @@
+import { HEADER_SOURCE_ID } from "#utils/requestSources";
 import { createScan } from "#core/scan";
 import {
   applyCacheability,
@@ -188,8 +189,11 @@ function server(render: Render, path: string) {
   return { sdk, sent, request: requestOf({ headers: {}, query: "a=1" }) };
 }
 
+// The endpoints probed so far, as the check's state holds them across scans.
+const probed = new Set<string>();
+
 function run(srv: ReturnType<typeof server>, scan = { body: true, headers: true }) {
-  return checkCacheHeaders(srv.request, srv.sdk, false, scan);
+  return checkCacheHeaders(srv.request, srv.sdk, false, scan, probed);
 }
 
 beforeAll(() => {
@@ -197,7 +201,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   testEngine.setOptions({ extendedProbes: true });
-  testEngine.setOptions({ checkRequestHeaderReflections: true });
+  testEngine.leaveOut();
 });
 
 describe("forwarding headers (active)", () => {
@@ -308,7 +312,7 @@ describe("forwarding headers (active)", () => {
   test("a header the request already carries is left to the normal scan", async () => {
     const srv = server((headers) => ({ body: headers["x-forwarded-host"] ?? "" }), "/carried");
     const request = { ...srv.request, getHeaders: () => ({ "X-Forwarded-Host": ["cache.test"] }) };
-    await checkCacheHeaders(request, srv.sdk, false, { body: true, headers: true });
+    await checkCacheHeaders(request, srv.sdk, false, { body: true, headers: true }, probed);
     expect(defined(srv.sent[0]).headers["X-Forwarded-Host"]).toBeUndefined();
   });
 
@@ -321,9 +325,9 @@ describe("forwarding headers (active)", () => {
       "/off1",
     ],
     [
-      "request headers are not checked",
+      "the request header source is left out",
       () => {
-        testEngine.setOptions({ checkRequestHeaderReflections: false });
+        testEngine.leaveOut(HEADER_SOURCE_ID);
       },
       "/off2",
     ],
@@ -337,9 +341,9 @@ describe("forwarding headers (active)", () => {
   test("no requests for a POST", async () => {
     const srv = server((headers) => ({ body: headers["x-forwarded-host"] ?? "" }), "/post");
     const request = { ...srv.request, getMethod: () => "POST" };
-    expect(await checkCacheHeaders(request, srv.sdk, false, { body: true, headers: true })).toEqual(
-      [],
-    );
+    expect(
+      await checkCacheHeaders(request, srv.sdk, false, { body: true, headers: true }, probed),
+    ).toEqual([]);
     expect(srv.sent).toHaveLength(0);
   });
 });
@@ -372,14 +376,14 @@ describe("each endpoint is probed once per session", () => {
   test("again only after the scan that probed it is aborted", async () => {
     const srv = server(() => ({}), "/abort");
     const { sdk } = srv;
-    await checkCacheHeaders(srv.request, sdk, false, { body: true, headers: true });
+    await checkCacheHeaders(srv.request, sdk, false, { body: true, headers: true }, probed);
     const first = srv.sent.length;
     expect(first).toBeGreaterThan(0);
-    await checkCacheHeaders(srv.request, sdk, false, { body: true, headers: true });
+    await checkCacheHeaders(srv.request, sdk, false, { body: true, headers: true }, probed);
     expect(srv.sent.length).toBe(first);
     sdk.scan.abort("test");
     const next = { ...sdk, scan: createScan(2, 0, () => undefined) };
-    await checkCacheHeaders(srv.request, next, false, { body: true, headers: true });
+    await checkCacheHeaders(srv.request, next, false, { body: true, headers: true }, probed);
     expect(srv.sent.length).toBe(2 * first);
   });
 });

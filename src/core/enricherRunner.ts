@@ -1,15 +1,27 @@
 import { bindScanSdk } from "#core/check";
 import { recordExtensionError } from "#core/checkRunner";
 import type { Enricher, EnricherContext, SeverityRule } from "#core/enricher";
+import { optionsOf, stateOf, type Configurable } from "#core/extensionSettings";
 import type { Exchange } from "#core/http";
 import type { ScanSdk } from "#core/scan";
 import { SEVERITY_ORDER, type AnalyzedReflectedParameter, type SeverityTier } from "#core/types";
 
 type Found = AnalyzedReflectedParameter[];
 
-/** The context the scan's enrichers and severity rules share. */
-export function enricherContext(exchange: Exchange, sdk: ScanSdk): EnricherContext {
-  const ctx: EnricherContext = { exchange, hooks: sdk.hooks };
+/** The scanned exchange, for the enrichers and severity rules. */
+export interface EnrichmentRun {
+  exchange: Exchange;
+  sdk: ScanSdk;
+}
+
+function contextFor(run: EnrichmentRun, extension: Configurable<unknown, unknown>) {
+  const { exchange, sdk } = run;
+  const ctx: EnricherContext = {
+    exchange,
+    hooks: sdk.hooks,
+    options: optionsOf(extension, sdk),
+    state: stateOf(extension, sdk.state),
+  };
   bindScanSdk(ctx, sdk);
   return ctx;
 }
@@ -38,8 +50,7 @@ function ruleTier(
 export function applySeverityRules(
   rules: readonly SeverityRule[],
   reflections: Found,
-  ctx: EnricherContext,
-  sdk: ScanSdk,
+  run: EnrichmentRun,
 ): Found {
   const working = new Set(rules);
   return reflections.map((reflection) => {
@@ -49,13 +60,13 @@ export function applySeverityRules(
     let severity = reflection.severity;
     for (const rule of working) {
       try {
-        const tier = ruleTier(rule, reflection, ctx);
+        const tier = ruleTier(rule, reflection, contextFor(run, rule));
         if (tier !== undefined && SEVERITY_ORDER[tier] < SEVERITY_ORDER[severity]) {
           severity = tier;
         }
       } catch (error) {
         working.delete(rule);
-        recordExtensionError(sdk, rule.id, "severity", error);
+        recordExtensionError(run.sdk, rule.id, "severity", error);
       }
     }
     return severity === reflection.severity ? reflection : { ...reflection, severity };
@@ -78,15 +89,14 @@ async function enriched(enricher: Enricher, reflections: Found, ctx: EnricherCon
 export async function runEnrichers(
   enrichers: readonly Enricher[],
   reflections: Found,
-  ctx: EnricherContext,
-  sdk: ScanSdk,
+  run: EnrichmentRun,
 ): Promise<Found> {
   let current = reflections;
   for (const enricher of enrichers) {
     try {
-      current = await enriched(enricher, current, ctx);
+      current = await enriched(enricher, current, contextFor(run, enricher));
     } catch (error) {
-      recordExtensionError(sdk, enricher.id, "enrich", error);
+      recordExtensionError(run.sdk, enricher.id, "enrich", error);
     }
   }
   return current;

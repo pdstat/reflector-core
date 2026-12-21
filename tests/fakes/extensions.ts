@@ -2,9 +2,9 @@ import { createEngine, type ScanResult } from "#core/engine";
 import type { Check } from "#core/check";
 import type { Extension } from "#core/extensions";
 import { standardHooks } from "#core/hooks";
-import type { Exchange, ProbeSpec } from "#core/http";
+import type { HttpResponse, ProbeSpec } from "#core/http";
 import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
-import { createEngineState } from "#core/state";
+import { createEngineState, type EngineState } from "#core/state";
 import { CAIDO_CAPABILITIES } from "#core/transport";
 import type { AnalyzedReflectedParameter } from "#core/types";
 import { fakeExchange, fakeRequest, fakeResponse } from "#fakes/caido";
@@ -15,6 +15,11 @@ const PAGE = "<html><body><p>nothing echoed here</p></body></html>";
 export interface ScanSetup {
   sent?: ProbeSpec[];
   signal?: AbortSignal;
+  /** Kept between scans when given; each scan starts afresh otherwise. */
+  state?: EngineState;
+  extensionOptions?: Readonly<Record<string, unknown>>;
+  /** Answers each probe in place of the page. */
+  respond?: (spec: ProbeSpec) => HttpResponse;
   query?: string;
   body?: string;
   // The probe responses echo the `q` param, as the scanned one does.
@@ -39,6 +44,11 @@ function page(body = PAGE, download?: string) {
   return fakeResponse({ body, headers });
 }
 
+/** An engine state that remembers nothing and does not limit the rate. */
+export function freshState(): EngineState {
+  return createEngineState(() => ({ concurrency: 4, rps: 0 }));
+}
+
 /** A confirmed medium reflection of `name`. */
 export function finding(name: string): AnalyzedReflectedParameter {
   return { name, matches: [], context: "acme", severity: "medium", confirmed: true };
@@ -54,35 +64,45 @@ export function found(...names: string[]): Check["run"] {
   return () => Promise.resolve({ reflections: names.map(finding) });
 }
 
+// The scanned page's response, and what answers each probe.
+function siteOf(setup: ScanSetup) {
+  const { query = "", body = PAGE, isEchoing = false, isNamingDownload = false } = setup;
+  function pageFor(from: string, text: string): HttpResponse {
+    return page(text, isNamingDownload ? queryValue(from) : undefined);
+  }
+  return {
+    response: pageFor(query, body),
+    answer: (spec: ProbeSpec) => pageFor(spec.getQuery(), isEchoing ? echoOf(spec) : body),
+  };
+}
+
 /** Scans a page of a fake site with an engine over `extensions`. */
 export function scanWith(
   extensions: readonly Extension[],
   setup: ScanSetup = {},
 ): Promise<ScanResult> {
-  const { sent = [], signal, query = "", body = PAGE, isEchoing = false } = setup;
-  function download(from: string): string | undefined {
-    return setup.isNamingDownload === true ? queryValue(from) : undefined;
-  }
+  const { sent = [], signal, query = "", state = freshState(), extensionOptions } = setup;
+  const { response, answer } = siteOf(setup);
+  const respond = setup.respond ?? answer;
   const engine = createEngine({
     options: DEFAULT_ENGINE_OPTIONS,
     transport: {
       capabilities: CAIDO_CAPABILITIES,
       send: (spec) => {
         sent.push(spec);
-        return Promise.resolve(
-          fakeExchange(page(isEchoing ? echoOf(spec) : body, download(spec.getQuery()))),
-        );
+        return Promise.resolve(fakeExchange(respond(spec)));
       },
     },
     hooks: standardHooks(() => undefined),
-    state: createEngineState(() => ({ concurrency: 4, rps: 0 })),
+    state,
     extensions,
+    extensionOptions,
   });
-  const exchange: Exchange = {
-    request: fakeRequest({ url: `http://checks.example/page${query}` }),
-    response: page(body, download(query)),
-  };
-  return engine.scan(exchange, { shouldIncludeUnconfirmed: false, ...(signal ? { signal } : {}) });
+  const request = fakeRequest({ url: `http://checks.example/page${query}` });
+  return engine.scan(
+    { request, response },
+    { shouldIncludeUnconfirmed: false, ...(signal ? { signal } : {}) },
+  );
 }
 
 /** The names of a complete scan's reflections. */

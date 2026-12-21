@@ -146,6 +146,9 @@ describe("pairs", () => {
 });
 
 describe("checkInputSources", () => {
+  // The endpoints probed so far, as the check's state holds them across scans.
+  const discovered = new Set<string>();
+
   async function run(render: Render, path: string, method = "GET", body = "") {
     const harness = server(render, path);
     const contentType = method === "POST" ? "application/x-www-form-urlencoded" : undefined;
@@ -156,7 +159,7 @@ describe("checkInputSources", () => {
       ct: contentType,
     });
     return {
-      found: await checkInputSources(request, harness.sdk, true),
+      found: await checkInputSources(request, harness.sdk, true, discovered),
       sent: harness.sentCount,
       request,
       s: harness,
@@ -220,7 +223,7 @@ describe("checkInputSources", () => {
   test("discovery runs once per endpoint", async () => {
     const { s, request } = await run((query) => `<p>${query}</p>`, "/once");
     const before = s.sentCount();
-    expect(await checkInputSources(request, s.sdk, true)).toEqual([]);
+    expect(await checkInputSources(request, s.sdk, true, discovered)).toEqual([]);
     expect(s.sentCount()).toBe(before);
   });
 

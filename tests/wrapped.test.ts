@@ -1,3 +1,4 @@
+import { HEADER_SOURCE_ID, PATH_SOURCE_ID } from "#utils/requestSources";
 import { createEngineState } from "#core/state";
 import { standardHooks } from "#core/hooks";
 import { decodeBase64, decodeUtf8, encodeBase64, encodeUtf8 } from "#utils/base64";
@@ -144,12 +145,10 @@ function bodyText(probe: ProbeSpec): string {
 
 describe("enumeration and probing", () => {
   beforeAll(() => {
-    testEngine.setOptions({ checkRequestHeaderReflections: false });
-    testEngine.setOptions({ checkPathSegmentReflections: false });
+    testEngine.leaveOut(HEADER_SOURCE_ID, PATH_SOURCE_ID);
   });
   afterAll(() => {
-    testEngine.setOptions({ checkRequestHeaderReflections: true });
-    testEngine.setOptions({ checkPathSegmentReflections: true });
+    testEngine.leaveOut();
   });
 
   function optionsSdk() {
@@ -253,12 +252,10 @@ describe("enumeration and probing", () => {
 describe("checkBodyReflections on wrapped values", () => {
   beforeAll(() => {
     testEngine.setOptions({ noSniffContentTypes: DEFAULT_NO_SNIFF_CONTENT_TYPES });
-    testEngine.setOptions({ checkRequestHeaderReflections: false });
-    testEngine.setOptions({ checkPathSegmentReflections: false });
+    testEngine.leaveOut(HEADER_SOURCE_ID, PATH_SOURCE_ID);
   });
   afterAll(() => {
-    testEngine.setOptions({ checkRequestHeaderReflections: true });
-    testEngine.setOptions({ checkPathSegmentReflections: true });
+    testEngine.leaveOut();
   });
 
   // The server reads `d` from the query and renders the body from it.
