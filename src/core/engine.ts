@@ -1,11 +1,14 @@
 import type { Exchange, HttpRequest, HttpResponse } from "#core/http";
 import type { Check, CheckResult, ExtensionError } from "#core/check";
 import { runChecks } from "#core/checkRunner";
+import { applySeverityRules, enricherContext, runEnrichers } from "#core/enricherRunner";
 import {
   checksOf,
   codecsOf,
+  enrichersOf,
   extensionProblems,
   inputSourcesOf,
+  severityRulesOf,
   type Extension,
 } from "#core/extensions";
 import type { EngineHooks } from "#core/hooks";
@@ -16,15 +19,7 @@ import type { Transport } from "#core/transport";
 import type { AnalyzedReflectedParameter } from "#core/types";
 import { applyBodyContext } from "#analysis/contentType";
 import { BODY_CHECK_ID, HEADER_CHECK_ID } from "#analysis/checks";
-import { applyCacheability } from "#analysis/cache";
-import {
-  isJsonpCallback,
-  observeCsp,
-  originOf,
-  registerJsonp,
-  withCspBypass,
-} from "#analysis/jsonp";
-import { applyRequestHeaderDelivery } from "#analysis/delivery";
+import { observeCsp, originOf, withCspBypass } from "#analysis/jsonp";
 import { type EncodedSignal, getEncodedSignals } from "#analysis/encodedSignalsStore";
 
 type Found = AnalyzedReflectedParameter[];
@@ -126,7 +121,7 @@ async function scanExchange(
   return {
     ...outcome,
     status: "complete",
-    reflections: enrich(config, exchange, results.flat()),
+    reflections: await enrich(config, exchange, sdk, results.flat()),
     encodedSignals: getEncodedSignals(exchange),
   };
 }
@@ -202,15 +197,10 @@ async function withBodyContext(
   return { ...header, reflections };
 }
 
-// How each reflection is delivered and cached, and the JSONP callbacks a later CSP can use.
-function enrich(config: EngineConfig, exchange: Exchange, found: Found): Found {
-  const { request, response } = exchange;
-  return applyCacheability(
-    applyRequestHeaderDelivery(found),
-    request,
-    response,
-    config.hooks.now(),
-  ).map((param) =>
-    isJsonpCallback(param.context) ? registerJsonp(config.state, request, response, param) : param,
-  );
+// Contributed severity rules raise what the checks found; the enrichers then add how each
+// reflection is delivered and cached, its JSONP correlation and its gadget.
+function enrich(config: EngineConfig, exchange: Exchange, sdk: ScanSdk, found: Found) {
+  const ctx = enricherContext(exchange, sdk);
+  const rated = applySeverityRules(severityRulesOf(config.extensions), found, ctx, sdk);
+  return runEnrichers(enrichersOf(config.extensions), rated, ctx, sdk);
 }

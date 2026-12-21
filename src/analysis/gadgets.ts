@@ -125,8 +125,8 @@ export function gadgetFor(param: AnalyzedReflectedParameter): GadgetType | undef
   );
 }
 
-// Sets `gadget` on each reflection, then drops low findings unless low findings are logged
-// or the reflection is a gadget and gadget findings are logged.
+// Drops low findings unless low findings are logged or the reflection is a gadget and gadget
+// findings are logged; sets `gadget` too, for results of an engine without `gadgets`.
 export function selectReportable(
   reflections: AnalyzedReflectedParameter[],
   opts: { logLow: boolean; logGadgets: boolean },

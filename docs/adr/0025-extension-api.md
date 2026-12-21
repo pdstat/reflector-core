@@ -43,12 +43,16 @@ state, `shouldIncludeUnconfirmed`, and `needs`: the results of the checks it nam
 runs every check whose needs are met in parallel, and rejects a missing or circular need at
 `createEngine`. `applies` is the check's own gate; the core exports the body gate it uses
 today as a helper. A check that does not apply is skipped, not reported. `ScanSdk` stays
-internal. The Content-Type body context stays an engine step after the checks: it grades the
-`responseHeaders` reflections by the params `responseHeaders` and `responseBody` saw echoed.
+internal. The Content-Type body context is an engine step after the checks, not an extension:
+it probes, and it grades the `responseHeaders` reflections by the params `responseHeaders` and
+`responseBody` saw echoed, rewriting another check's output.
 
 **Enricher.** `{ id, enrich(reflections, ctx) }`, run in list order, each on the previous one's
-output. It may change or add fields of a reflection, never drop or add one: the engine compares
-the counts.
+output, after the severity rules. It may change or add fields of a reflection, never drop or add
+one: the engine compares the counts. `ctx` holds the exchange and the hooks, with no `send`: what
+probes is a check. `enrich` may return a promise. The engine's own are `delivery`,
+`cacheability`, `jsonp` and `gadgets`, the last flagging each reflection's gadget from its final
+severity. Contributed gadget rules wait for namespaced gadgets.
 
 **InputSource.** `{ id, sources, enumerate(spec, ctx), inject(spec, param, value) }`: it finds
 params and puts a probe value back. A param's `source` is one of the names in `sources`, each
@@ -61,12 +65,17 @@ decodings the engine detects (`plus`, `url3`, `entity`, `js`, `nfkc`, `css`, `pe
 folding) and the wrappings re-applied to probes (`base64`, `base64url`, `jwt`). The encoded
 forms of single breakout chars (`transforms.ts`) stay internal with context detection.
 
-**SeverityRule.** The ordered rules of `src/analysis/scoring.ts` are one built-in rule. A
-contributed rule returns a tier or nothing, and the severity is the highest of the built-in's
-and theirs: a contributed rule can raise a finding, never lower it.
+**SeverityRule.** `{ id, severity(reflection, ctx) }`: a tier or nothing, for a confirmed
+reflection (an unconfirmed one stays `info`). The severity is the highest of the checks' and the
+rules': a contributed rule can raise a finding, never lower it. The rules of
+`src/analysis/scoring.ts` are not one: the checks score with what the reflection does not keep
+(response header names, CORS exposure), so they stay inside the checks, and no host can leave
+them out. Rules run after the checks, before the enrichers, so a raised finding still meets the
+delivery cap.
 
 **Failures.** `ScanResult` carries `errors: { extension, stage, message }[]`, complete or
-aborted. A check or source that throws is recorded and the scan goes on without it; an
+aborted. A check or source that throws is recorded and the scan goes on without it, a severity
+rule that throws or returns no tier is not asked again in that scan, and an
 enricher that throws, or changes the count, is recorded and its output dropped, the reflections
 kept. Abort is not an error: it still aborts the whole scan.
 

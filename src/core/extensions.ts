@@ -1,13 +1,15 @@
 import { BUILT_IN_CHECKS } from "#analysis/checks";
+import { BUILT_IN_ENRICHERS } from "#analysis/enrichers";
 import type { Check } from "#core/check";
 import type { Codec } from "#core/codec";
+import type { Enricher, SeverityRule } from "#core/enricher";
 import type { InputSource } from "#core/inputSource";
 import { REQUEST_SOURCES } from "#utils/requestSources";
 import { SERVER_DECODINGS } from "#utils/serverDecodings";
 import { WRAPPINGS } from "#utils/wrapped";
 
 /** What an engine is extended with (docs/adr/0025). */
-export type Extension = Codec | InputSource | Check;
+export type Extension = Codec | InputSource | Check | SeverityRule | Enricher;
 
 /** The engine's own extensions, in the order it uses them. */
 export const DEFAULT_EXTENSIONS: readonly Extension[] = Object.freeze([
@@ -15,6 +17,7 @@ export const DEFAULT_EXTENSIONS: readonly Extension[] = Object.freeze([
   ...WRAPPINGS,
   ...REQUEST_SOURCES,
   ...BUILT_IN_CHECKS,
+  ...BUILT_IN_ENRICHERS,
 ]);
 
 const PLAIN_ID = /^[a-z][A-Za-z0-9-]*$/;
@@ -126,4 +129,16 @@ export function inputSourcesOf(extensions: readonly Extension[]): readonly Input
 /** The checks among `extensions`, in their order. */
 export function checksOf(extensions: readonly Extension[]): readonly Check[] {
   return extensions.filter((extension): extension is Check => extension.kind === "check");
+}
+
+/** The severity rules among `extensions`, in their order. */
+export function severityRulesOf(extensions: readonly Extension[]): readonly SeverityRule[] {
+  return extensions.filter(
+    (extension): extension is SeverityRule => extension.kind === "severityRule",
+  );
+}
+
+/** The enrichers among `extensions`, in their order. */
+export function enrichersOf(extensions: readonly Extension[]): readonly Enricher[] {
+  return extensions.filter((extension): extension is Enricher => extension.kind === "enricher");
 }

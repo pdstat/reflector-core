@@ -1,85 +1,7 @@
 import { scanSdkOf, type Check, type CheckContext, type CheckResult } from "#core/check";
-import { createEngine, type ScanResult } from "#core/engine";
-import { DEFAULT_EXTENSIONS, extensionProblems, type Extension } from "#core/extensions";
-import { standardHooks } from "#core/hooks";
-import type { Exchange, ProbeSpec } from "#core/http";
-import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
-import { createEngineState } from "#core/state";
-import { CAIDO_CAPABILITIES } from "#core/transport";
-import type { AnalyzedReflectedParameter } from "#core/types";
-import { fakeExchange, fakeRequest, fakeResponse } from "#fakes/caido";
-
-const PAGE = "<html><body><p>nothing echoed here</p></body></html>";
-
-interface ScanSetup {
-  sent?: ProbeSpec[];
-  signal?: AbortSignal;
-  query?: string;
-  body?: string;
-  // The probe responses echo the `q` param, as the scanned one does.
-  isEchoing?: boolean;
-  // Every response also names a download after `q`.
-  isNamingDownload?: boolean;
-}
-
-function queryValue(query: string): string {
-  return new URLSearchParams(query).get("q") ?? "";
-}
-
-function echoOf(spec: ProbeSpec): string {
-  return `<html><body><p>${queryValue(spec.getQuery())}</p></body></html>`;
-}
-
-function page(body = PAGE, download?: string) {
-  const headers: Record<string, string[]> = { "Content-Type": ["text/html"] };
-  if (download !== undefined) {
-    headers["Content-Disposition"] = [`attachment; filename="${download}.csv"`];
-  }
-  return fakeResponse({ body, headers });
-}
-
-function finding(name: string): AnalyzedReflectedParameter {
-  return { name, matches: [], context: "acme", severity: "medium", confirmed: true };
-}
-
-function check(checkId: string, run: Check["run"], extra: Partial<Check> = {}): Check {
-  return { kind: "check", id: checkId, label: checkId, run, ...extra };
-}
-
-function found(...names: string[]): Check["run"] {
-  return () => Promise.resolve({ reflections: names.map(finding) });
-}
-
-function scanWith(extensions: readonly Extension[], setup: ScanSetup = {}): Promise<ScanResult> {
-  const { sent = [], signal, query = "", body = PAGE, isEchoing = false } = setup;
-  function download(from: string): string | undefined {
-    return setup.isNamingDownload === true ? queryValue(from) : undefined;
-  }
-  const engine = createEngine({
-    options: DEFAULT_ENGINE_OPTIONS,
-    transport: {
-      capabilities: CAIDO_CAPABILITIES,
-      send: (spec) => {
-        sent.push(spec);
-        return Promise.resolve(
-          fakeExchange(page(isEchoing ? echoOf(spec) : body, download(spec.getQuery()))),
-        );
-      },
-    },
-    hooks: standardHooks(() => undefined),
-    state: createEngineState(() => ({ concurrency: 4, rps: 0 })),
-    extensions,
-  });
-  const exchange: Exchange = {
-    request: fakeRequest({ url: `http://checks.example/page${query}` }),
-    response: page(body, download(query)),
-  };
-  return engine.scan(exchange, { shouldIncludeUnconfirmed: false, ...(signal ? { signal } : {}) });
-}
-
-function names(result: ScanResult): string[] {
-  return result.status === "complete" ? result.reflections.map((param) => param.name) : [];
-}
+import { DEFAULT_EXTENSIONS, extensionProblems } from "#core/extensions";
+import type { ProbeSpec } from "#core/http";
+import { check, finding, found, names, scanWith, type ScanSetup } from "#fakes/extensions";
 
 describe("running checks", () => {
   test("a contributed check's reflections come after the engine's own", async () => {
@@ -167,7 +89,7 @@ describe("running checks", () => {
 
   test("scanSdkOf refuses a context the engine did not make", () => {
     const foreign = { needs: {} } as unknown as CheckContext;
-    expect(() => scanSdkOf(foreign)).toThrow("This check needs a context made by the engine");
+    expect(() => scanSdkOf(foreign)).toThrow("This extension needs a context made by the engine");
   });
 });
 
