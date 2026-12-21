@@ -1,4 +1,5 @@
 import { createEngine, type EngineConfig } from "#core/engine";
+import { DEFAULT_EXTENSIONS } from "#core/extensions";
 import { standardHooks } from "#core/hooks";
 import type { Exchange, ProbeSpec } from "#core/http";
 import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
@@ -28,6 +29,7 @@ function setup(host: string) {
     },
     hooks: standardHooks(() => undefined),
     state: createEngineState(() => ({ concurrency: 4, rps: 0 })),
+    extensions: DEFAULT_EXTENSIONS,
   };
   const exchange: Exchange = {
     request: fakeRequest({ url: `http://${host}/search?q=hello1234` }),

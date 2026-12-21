@@ -1,13 +1,8 @@
 // Text & encoding related helpers
 import type { EngineHooks, HookSdk } from "#core/hooks";
-import type { ParamSource, ServerDecoder } from "#core/types";
-import {
-  decodeCssEscapes,
-  decodeHtmlEntitiesOnce,
-  decodeJsEscapes,
-  decodePercentU,
-  safeDecodeURIComponent,
-} from "#utils/decode";
+import { isWrapping, type Codec } from "#core/codec";
+import type { ParamSource } from "#core/types";
+import { safeDecodeURIComponent } from "#utils/decode";
 
 const DEFAULT_RANDOM_LENGTH = 8;
 // Setting this bit lower-cases an ASCII letter.
@@ -161,7 +156,7 @@ export interface BaselineMatch {
   matches: Array<[number, number]>;
   // The text that was found: the value itself, or the value as the server decoded it.
   needle: string;
-  decodedBy?: ServerDecoder;
+  decodedBy?: Codec;
 }
 
 // Sources whose value is the wire text: the server URL-decodes it, "+" being a space in a
@@ -176,66 +171,40 @@ const DECODED_SOURCES = new Set<ParamSource>([
   "BodyJsonRaw",
   "Path",
 ]);
-// The characters that start the escapes a server may decode.
-const PLUS = "+";
-const AMPERSAND = "&";
-const BACKSLASH = "\\";
 // As short a decoded text as a JSON leaf may be: shorter ones match by chance.
 const MIN_DECODED_LEN = 4;
 
-// The value as a server that decodes one more layer would reflect it: only forms whose escape
-// syntax the value contains, so a plain value costs little. Last, the value upper- or
-// lower-cased, as a server that shouts or normalises it would reflect it.
-type DecodedForm = { needle: string; decodedBy: ServerDecoder };
+// The value as a server that decodes one more layer would reflect it, codec by codec: a wire
+// value is read URL-decoded ("+" as a space in a query or form pair), and only wire values go
+// through the wire-layer codecs. Forms no different from the value itself are dropped.
+type DecodedForm = { needle: string; decodedBy: Codec };
 
-function serverDecodedForms(value: string, source: ParamSource): DecodedForm[] {
+function wireDecoded(value: string, source: ParamSource): string {
+  return PLUS_SPACE_SOURCES.has(source)
+    ? safeDecodeURIComponent(value.replace(/\+/g, " "))
+    : safeDecodeURIComponent(value);
+}
+
+function isTriedOn(codec: Codec, isWire: boolean): boolean {
+  return !isWrapping(codec) && (isWire || codec.isWireLayer !== true);
+}
+
+function serverDecodedForms(
+  value: string,
+  source: ParamSource,
+  codecs: readonly Codec[],
+): DecodedForm[] {
   const isWire = WIRE_SOURCES.has(source);
-  const plusAsSpace = safeDecodeURIComponent(value.replace(/\+/g, " "));
-  let base = value;
-  if (isWire) {
-    base = PLUS_SPACE_SOURCES.has(source) ? plusAsSpace : safeDecodeURIComponent(value);
-  }
-  const forms: DecodedForm[] = isWire ? wireDecodedForms(value, base, plusAsSpace) : [];
-  forms.push(...escapeDecodedForms(base));
-  forms.push({ needle: base.toUpperCase(), decodedBy: "upper" });
-  forms.push({ needle: base.toLowerCase(), decodedBy: "lower" });
+  const input = isWire ? { value: wireDecoded(value, source), wire: value } : { value };
   const seen = new Set([value, isWire ? safeDecodeURIComponent(value) : value]);
-  return forms.filter((form) => {
-    if (form.needle.length < MIN_DECODED_LEN || seen.has(form.needle)) {
-      return false;
+  const forms: DecodedForm[] = [];
+  for (const codec of codecs) {
+    const needle = isTriedOn(codec, isWire) ? codec.decode(input) : undefined;
+    if (needle === undefined || needle.length < MIN_DECODED_LEN || seen.has(needle)) {
+      continue;
     }
-    seen.add(form.needle);
-    return true;
-  });
-}
-
-// The forms of a wire value (see WIRE_SOURCES) a server decoding "+" or a third layer reflects.
-function wireDecodedForms(value: string, base: string, plusAsSpace: string): DecodedForm[] {
-  const forms: DecodedForm[] = [];
-  if (value.includes(PLUS)) {
-    forms.push({ needle: plusAsSpace, decodedBy: "plus" });
-  }
-  if (/%25/i.test(value)) {
-    forms.push({ needle: safeDecodeURIComponent(safeDecodeURIComponent(base)), decodedBy: "url3" });
-  }
-  return forms;
-}
-
-// The forms a server decoding the entities, escapes or Unicode the value holds reflects.
-function escapeDecodedForms(base: string): DecodedForm[] {
-  const forms: DecodedForm[] = [];
-  if (base.includes(AMPERSAND)) {
-    forms.push({ needle: decodeHtmlEntitiesOnce(base), decodedBy: "entity" });
-  }
-  if (base.includes(BACKSLASH)) {
-    forms.push({ needle: decodeJsEscapes(base), decodedBy: "js" });
-    forms.push({ needle: decodeCssEscapes(base), decodedBy: "css" });
-  }
-  if (/[\u0080-\uffff]/.test(base)) {
-    forms.push({ needle: base.normalize("NFKC"), decodedBy: "nfkc" });
-  }
-  if (/%u[0-9a-f]{4}/i.test(base)) {
-    forms.push({ needle: decodePercentU(base), decodedBy: "percentU" });
+    seen.add(needle);
+    forms.push({ needle, decodedBy: codec });
   }
   return forms;
 }
@@ -248,21 +217,23 @@ function matchedText(text: string | undefined, [start, end]: [number, number]): 
 
 /**
  * Where a param value reflects in a response body: literally or URL-decoded (findMatches),
- * else as the server would reflect it after decoding one more layer (gap plan E6): "+" as a
- * space, a third URL decode, HTML entities, JS escapes, CSS escapes, NFKC or %u escapes; else
- * upper- or lower-cased.
+ * else as the server would reflect it after one of `codecs` decoded it (gap plan E6), tried
+ * in order: the engine's own are "+" as a space, a third URL decode, HTML entities, JS escapes,
+ * CSS escapes, NFKC or %u escapes, then upper- or lower-casing.
  *
  * Args:
  *   text: the response body.
  *   value: the param value as the request carries it.
  *   source: the param's source; Header, RawUrl and base64 values are matched literally and
  *     URL-decoded only.
+ *   codecs: the engine's codecs; wrappings among them are skipped.
  *   sdk: for logging.
  */
 export function findBaselineMatches(
   text: string | undefined,
   value: string,
   source: ParamSource | undefined,
+  codecs: readonly Codec[],
   sdk?: HookSdk,
 ): BaselineMatch {
   const matches = findMatches(text, value, false, sdk);
@@ -273,12 +244,12 @@ export function findBaselineMatches(
   if (!text || !source || !DECODED_SOURCES.has(source)) {
     return { matches, needle: value };
   }
-  for (const form of serverDecodedForms(value, source)) {
+  for (const form of serverDecodedForms(value, source, codecs)) {
     const found = findAll(text, form.needle);
     if (found.length === 0) {
       continue;
     }
-    sdk?.hooks.log(`[Reflector++] "${value}" reflects after server ${form.decodedBy} decoding`);
+    sdk?.hooks.log(`[Reflector++] "${value}" reflects after server ${form.decodedBy.id} decoding`);
     return { matches: found, ...form };
   }
   return { matches: [], needle: value };

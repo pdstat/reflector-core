@@ -141,6 +141,7 @@ export function fakeScanSdk(
   log: (message: string) => void = () => undefined,
 ): ScanSdk {
   return {
+    codecs: testEngine.codecs,
     hooks: standardHooks(log),
     requests: { send },
     capabilities: CAIDO_CAPABILITIES,

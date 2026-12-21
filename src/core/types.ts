@@ -1,11 +1,6 @@
-// The case a server forced a param value into before reflecting it.
-export type CaseFold = "upper" | "lower";
-// A decoding the server applied to a param value before reflecting it (gap plan E6), or the
-// case it forced the value into.
-export type RawQueryCache = "unkeyed" | "decoded-key" | "raw-key";
+import type { Codec } from "#core/codec";
 
-export type ServerDecoder =
-  "plus" | "url3" | "entity" | "js" | "nfkc" | "css" | "percentU" | CaseFold;
+export type RawQueryCache = "unkeyed" | "decoded-key" | "raw-key";
 
 export type ParamSource =
   | "URL"
@@ -20,9 +15,6 @@ export type ParamSource =
   | "RawUrl"
   | "UrlB64"
   | "BodyB64";
-
-// How a wrapped value is carried: re-applied to every probe (utils/wrapped.ts).
-export type Wrapping = "base64" | "base64url" | "jwt";
 
 // A form a char got through in: the text sent, its catalogue name (analysis/transforms.ts), and
 // the layer that turned it back into the char. "server": the response holds the raw char.
@@ -181,8 +173,8 @@ export interface ReflectedParameter {
   corsExposure?: CorsExposure | undefined;
   // Origins whose CSP script-src allows this JSONP endpoint (analysis/jsonp.ts).
   cspBypassFor?: string[];
-  // The value reflected only after the server decoded it this way (utils/text.ts).
-  serverDecodes?: ServerDecoder;
+  // The codec the server decoded the value with before it reflected (utils/text.ts).
+  serverDecodes?: Codec;
   // The string or comment trapping the value in a handler or javascript: URL.
   jsTrap?: JsTrap;
   // How a cache in front of a raw query reflection keys the query (analysis/rawQueryCache.ts).
@@ -205,7 +197,8 @@ export interface RequestParameter {
   code: number;
   parentKey?: string;
   jsonPath?: string[];
-  wrapping?: Wrapping;
+  // The wrapping the value was unwrapped from, re-applied to every probe (utils/wrapped.ts).
+  wrapping?: Codec;
   // Sent in front of every probe, encoded as the source needs: a request header the request
   // did not carry (analysis/cache.ts), or the param's own value for a server that takes only
   // values that start with it. A `cacheBuster` pair gets a fresh value on every probe.

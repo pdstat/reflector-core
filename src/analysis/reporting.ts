@@ -4,11 +4,10 @@ import {
   type RedirectPosition,
   SEVERITY_ORDER,
   type EncodingVariant,
-  type ServerDecoder,
-  type CaseFold,
   type JsTrap,
   type RawQueryCache,
 } from "#core/types";
+import { CODEC_IDS, type Codec } from "#core/codec";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 
 import { prettyPrintContext, toCanonical, CONTEXT } from "#analysis/contextMap";
@@ -575,21 +574,11 @@ function urlControlAssessment(context: string): string {
   return `Path control in the ${what} URL on a fixed host (path traversal / CSPT gadget)`;
 }
 
-const SERVER_DECODING: Record<Exclude<ServerDecoder, CaseFold>, string> = {
-  plus: '"+" as a space',
-  url3: "a third layer of URL encoding",
-  entity: "HTML entities",
-  js: "JS escapes",
-  nfkc: "Unicode compatibility forms (NFKC)",
-  css: "CSS escapes",
-  percentU: "%u escapes",
-};
-
-function serverDecodingLine(decoder: ServerDecoder): string {
-  if (decoder === "lower") {
+function serverDecodingLine(decoder: Codec): string {
+  if (decoder.id === CODEC_IDS.lower) {
     return "**Server case:** the value reflects lower-cased\n";
   }
-  if (decoder === "upper") {
+  if (decoder.id === CODEC_IDS.upper) {
     return (
       "**Server case:** the value reflects upper-cased: script must do without lowercase " +
       "letters, which an HTML attribute can carry as numeric character references " +
@@ -598,7 +587,7 @@ function serverDecodingLine(decoder: ServerDecoder): string {
   }
   return (
     `**Server decoding:** reflects only after the server decodes ` +
-    `${SERVER_DECODING[decoder]} in the value\n`
+    `${decoder.label} in the value\n`
   );
 }
 
@@ -607,8 +596,8 @@ const ALERT_AS_REFERENCES = "&#97;&#108;&#101;&#114;&#116;";
 // A test payload for a server that upper-cases the value: an `alert` an HTML attribute runs
 // (an event handler or a javascript: URL) written as numeric character references. A value
 // that already sits in such an attribute has every `alert` written so.
-function caseSafe(payload: string, decoder: ServerDecoder | undefined, context: string): string {
-  if (decoder !== "upper") {
+function caseSafe(payload: string, decoder: Codec | undefined, context: string): string {
+  if (decoder?.id !== CODEC_IDS.upper) {
     return payload;
   }
   const canonical = toCanonical(context);
@@ -1764,7 +1753,7 @@ export function buildStructuredDataBlock(params: AnalyzedReflectedParameter[]): 
     ...(reflected.gadget ? { gadgetType: reflected.gadget } : {}),
     ...(reflected.variants ? { variants: reflected.variants } : {}),
     ...(reflected.cspBypassFor ? { cspBypassFor: reflected.cspBypassFor } : {}),
-    ...(reflected.serverDecodes ? { serverDecodes: reflected.serverDecodes } : {}),
+    ...(reflected.serverDecodes ? { serverDecodes: reflected.serverDecodes.id } : {}),
     ...(reflected.rawQueryCache ? { rawQueryCache: reflected.rawQueryCache } : {}),
   }));
   return `<!-- REFLECTOR_DATA\n${JSON.stringify(data)}\n-->`;

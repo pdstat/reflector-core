@@ -128,8 +128,13 @@
           "description": "Origins whose CSP script-src allows this JSONP endpoint."
         },
         "serverDecodes": {
-          "enum": ["plus", "url3", "entity", "js", "nfkc", "css", "percentU", "upper", "lower"],
-          "description": "The decoding (or case) the server applied before the value reflected."
+          "anyOf": [
+            {
+              "enum": ["plus", "url3", "entity", "js", "css", "nfkc", "percentU", "upper", "lower"]
+            },
+            { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\/[a-z][A-Za-z0-9-]*$" }
+          ],
+          "description": "The id of the codec the server decoded the value with before it reflected: a built-in one, or a contributed \"owner/name\"."
         },
         "rawQueryCache": {
           "enum": ["unkeyed", "decoded-key", "raw-key"],

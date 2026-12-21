@@ -1,13 +1,13 @@
 import { createEngineState } from "#core/state";
 import { standardHooks } from "#core/hooks";
 import { decodeBase64, decodeUtf8, encodeBase64, encodeUtf8 } from "#utils/base64";
-import { rewrap, unwrap } from "#utils/wrapped";
+import { unwrap, WRAPPINGS } from "#utils/wrapped";
 import { enumerateRequestParameters } from "#utils/params";
 import { mutateParamValue } from "#utils/query";
 import { checkBodyReflections } from "#analysis/bodyReflection/bodyReflection";
 import { gadgetFor, selectReportable } from "#analysis/gadgets";
 import { generateReport } from "#analysis/reporting";
-import { testEngine } from "#fakes/engine";
+import { codec, testEngine } from "#fakes/engine";
 import type { RequestParameter } from "#core/types";
 import type { HttpResponse, ProbeSpec } from "#core/http";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk, fakeSpec } from "#fakes/caido";
@@ -99,11 +99,14 @@ describe("unwrap", () => {
     ["base64url text", b64("??>>hello", true), "base64url", "??>>hello"],
     ["base64 JSON", b64('{"name":"bob"}'), "base64", '{"name":"bob"}'],
   ])("%s", (_name, value, wrapping, text) => {
-    expect(unwrap(value)).toEqual({ wrapping, text });
+    expect(unwrap(value, WRAPPINGS)).toEqual({ wrapping: codec(wrapping), text });
   });
 
   test("a JWT unwraps to its payload", () => {
-    expect(unwrap(jwtOf({ sub: "alice" }))).toEqual({ wrapping: "jwt", text: '{"sub":"alice"}' });
+    expect(unwrap(jwtOf({ sub: "alice" }), WRAPPINGS)).toEqual({
+      wrapping: codec("jwt"),
+      text: '{"sub":"alice"}',
+    });
   });
 
   test.each([
@@ -113,12 +116,12 @@ describe("unwrap", () => {
     ["binary", Buffer.from([0, 1, 2, 3, 250, 251, 252, 253]).toString("base64")],
     ["eyJ without alg", `${b64('{"x":1}', true)}.${b64('{"sub":"a"}', true)}.sig`],
   ])("%s is not wrapped", (_name, value) => {
-    expect(unwrap(value)).toBeUndefined();
+    expect(unwrap(value, WRAPPINGS)).toBeUndefined();
   });
 
-  test("rewrap keeps a JWT's header and signature", () => {
+  test("the jwt codec's encode keeps the token's header and signature", () => {
     const token = jwtOf({ sub: "alice" });
-    const out = rewrap("jwt", token, '{"sub":"eve"}');
+    const out = codec("jwt").encode?.('{"sub":"eve"}', token) ?? "";
     const [header, payload, signature] = out.split(".");
     expect(header).toBe(token.split(".")[0]);
     expect(signature).toBe("c2lnbmF0dXJl");
@@ -154,6 +157,7 @@ describe("enumeration and probing", () => {
       hooks: standardHooks(() => undefined),
       options: testEngine.options,
       state: createEngineState(testLimits),
+      codecs: testEngine.codecs,
     };
   }
 
@@ -172,7 +176,7 @@ describe("enumeration and probing", () => {
         source: "UrlB64",
         parentKey: "d",
         jsonPath: ["user", "name"],
-        wrapping: "base64",
+        wrapping: codec("base64"),
       }),
     ]);
   });
@@ -210,7 +214,7 @@ describe("enumeration and probing", () => {
     const probeSpec = spec(`a=%2Fx&d=${encodeURIComponent(b64('{"user":{"name":"bobby"}}'))}`);
     mutateParamValue(
       probeSpec,
-      param({ jsonPath: ["user", "name"], wrapping: "base64" }),
+      param({ jsonPath: ["user", "name"], wrapping: codec("base64") }),
       "<x'\"",
       sdk,
     );
@@ -223,7 +227,7 @@ describe("enumeration and probing", () => {
 
   test("a probe of a whole base64url value replaces it", () => {
     const probeSpec = spec(`d=${b64("hello there", true)}`);
-    mutateParamValue(probeSpec, param({ wrapping: "base64url" }), "<b>", sdk);
+    mutateParamValue(probeSpec, param({ wrapping: codec("base64url") }), "<b>", sdk);
     expect(fromB64(probeSpec.getQuery().slice(2))).toBe("<b>");
   });
 
@@ -235,7 +239,7 @@ describe("enumeration and probing", () => {
     );
     mutateParamValue(
       probeSpec,
-      param({ source: "BodyB64", parentKey: "m", wrapping: "base64" }),
+      param({ source: "BodyB64", parentKey: "m", wrapping: codec("base64") }),
       "new",
       sdk,
     );

@@ -1,3 +1,4 @@
+import { codec } from "#fakes/engine";
 import type {
   AnalyzedReflectedParameter,
   CorsExposure,
@@ -321,7 +322,7 @@ describe("generateReport for a value the server upper-cases", () => {
       matches: [[0, 0]],
       aggressive,
       value: "x",
-      serverDecodes: "upper",
+      serverDecodes: codec("upper"),
     });
   }
 
