@@ -1,4 +1,4 @@
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import { standardHooks } from "#core/hooks";
 import {
   runProbes,
@@ -88,6 +88,7 @@ function buildSdk(
 ) {
   return {
     hooks: standardHooks(vi.fn()),
+    inputSources: testEngine.inputSources,
     get options() {
       return testEngine.options;
     },
@@ -117,7 +118,7 @@ function buildResponse(body: string, code = 200, contentType = "text/html"): Htt
 }
 
 function param(key = "p", value = "orig", source: ParamSource = "URL"): RequestParameter {
-  return { key, value, source, method: "GET", code: 200 };
+  return { key, value, source, form: formOf(source), method: "GET", code: 200 };
 }
 
 let originalNoSniff: readonly string[];

@@ -7,7 +7,7 @@ import { mutateParamValue } from "#utils/query";
 import { checkBodyReflections } from "#analysis/bodyReflection/bodyReflection";
 import { gadgetFor, selectReportable } from "#analysis/gadgets";
 import { generateReport } from "#analysis/reporting";
-import { codec, testEngine } from "#fakes/engine";
+import { codec, formOf, testEngine } from "#fakes/engine";
 import type { RequestParameter } from "#core/types";
 import type { HttpResponse, ProbeSpec } from "#core/http";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk, fakeSpec } from "#fakes/caido";
@@ -155,6 +155,7 @@ describe("enumeration and probing", () => {
   function optionsSdk() {
     return {
       hooks: standardHooks(() => undefined),
+      inputSources: testEngine.inputSources,
       options: testEngine.options,
       state: createEngineState(testLimits),
       codecs: testEngine.codecs,
@@ -202,13 +203,14 @@ describe("enumeration and probing", () => {
       key: "k",
       value: "v",
       source: "UrlB64",
+      form: formOf("UrlB64"),
       method: "GET",
       code: 200,
       parentKey: "d",
       ...over,
     };
   }
-  const sdk = { hooks: standardHooks(() => {}) };
+  const sdk = { hooks: standardHooks(() => {}), inputSources: testEngine.inputSources };
 
   test("a probe of a JSON leaf is placed and wrapped again; other pairs keep their bytes", () => {
     const probeSpec = spec(`a=%2Fx&d=${encodeURIComponent(b64('{"user":{"name":"bobby"}}'))}`);

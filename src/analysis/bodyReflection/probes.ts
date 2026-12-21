@@ -1,3 +1,4 @@
+import type { InputSourceSdk } from "#core/inputSource";
 import type { EngineHooks } from "#core/hooks";
 import type { HttpResponse, Exchange, ProbeSpec } from "#core/http";
 import type { RequestParameter } from "#core/types";
@@ -9,7 +10,7 @@ import { KEY_WORDS } from "#core/constants";
 import { isScanAborted } from "#core/scan";
 
 // The members of a scan's SDK that probing uses.
-interface SDKLike {
+interface SDKLike extends InputSourceSdk {
   hooks: EngineHooks;
   requests: { send(spec: ProbeSpec): Promise<Exchange> };
 }

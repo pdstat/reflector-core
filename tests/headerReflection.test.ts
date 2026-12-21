@@ -1,4 +1,4 @@
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import {
   checkHeaderReflections,
   confirmHeaderReflection,
@@ -105,7 +105,7 @@ function makeResponse(headers: FakeHeaders) {
 }
 
 function urlParam(key: string, value: string): RequestParameter {
-  return { key, value, source: "URL", method: "GET", code: 200 };
+  return { key, value, source: "URL", form: formOf("URL"), method: "GET", code: 200 };
 }
 
 function expectHeaderFinding(

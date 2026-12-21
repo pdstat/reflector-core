@@ -1,7 +1,7 @@
 // Text & encoding related helpers
 import type { EngineHooks, HookSdk } from "#core/hooks";
 import { isWrapping, type Codec } from "#core/codec";
-import type { ParamSource } from "#core/types";
+import type { ValueForm } from "#core/inputSource";
 import { safeDecodeURIComponent } from "#utils/decode";
 
 const DEFAULT_RANDOM_LENGTH = 8;
@@ -159,18 +159,11 @@ export interface BaselineMatch {
   decodedBy?: Codec;
 }
 
-// Sources whose value is the wire text: the server URL-decodes it, "+" being a space in a
-// query or form pair. A cookie parser leaves "+" as it is. A path segment's value is stored
-// decoded already, like a JSON leaf.
-const PLUS_SPACE_SOURCES = new Set<ParamSource>(["URL", "Body", "ParamName"]);
-const WIRE_SOURCES = new Set<ParamSource>([...PLUS_SPACE_SOURCES, "Cookie"]);
-const DECODED_SOURCES = new Set<ParamSource>([
-  ...WIRE_SOURCES,
-  "UrlJson",
-  "BodyJson",
-  "BodyJsonRaw",
-  "Path",
-]);
+// A wire value is the text the server URL-decodes, "+" being a space in a query or form pair
+// only. A decoded value, a JSON leaf or path segment, is held as the server reads it.
+const WIRE_FORMS: ReadonlySet<ValueForm> = new Set(["plus", "percent"]);
+const PLUS_FORM: ValueForm = "plus";
+const VERBATIM_FORM: ValueForm = "verbatim";
 // As short a decoded text as a JSON leaf may be: shorter ones match by chance.
 const MIN_DECODED_LEN = 4;
 
@@ -179,8 +172,8 @@ const MIN_DECODED_LEN = 4;
 // through the wire-layer codecs. Forms no different from the value itself are dropped.
 type DecodedForm = { needle: string; decodedBy: Codec };
 
-function wireDecoded(value: string, source: ParamSource): string {
-  return PLUS_SPACE_SOURCES.has(source)
+function wireDecoded(value: string, form: ValueForm): string {
+  return form === PLUS_FORM
     ? safeDecodeURIComponent(value.replace(/\+/g, " "))
     : safeDecodeURIComponent(value);
 }
@@ -191,11 +184,11 @@ function isTriedOn(codec: Codec, isWire: boolean): boolean {
 
 function serverDecodedForms(
   value: string,
-  source: ParamSource,
+  form: ValueForm,
   codecs: readonly Codec[],
 ): DecodedForm[] {
-  const isWire = WIRE_SOURCES.has(source);
-  const input = isWire ? { value: wireDecoded(value, source), wire: value } : { value };
+  const isWire = WIRE_FORMS.has(form);
+  const input = isWire ? { value: wireDecoded(value, form), wire: value } : { value };
   const seen = new Set([value, isWire ? safeDecodeURIComponent(value) : value]);
   const forms: DecodedForm[] = [];
   for (const codec of codecs) {
@@ -224,15 +217,15 @@ function matchedText(text: string | undefined, [start, end]: [number, number]): 
  * Args:
  *   text: the response body.
  *   value: the param value as the request carries it.
- *   source: the param's source; Header, RawUrl and base64 values are matched literally and
- *     URL-decoded only.
+ *   form: how the server reads the value; a verbatim one is matched literally and URL-decoded
+ *     only.
  *   codecs: the engine's codecs; wrappings among them are skipped.
  *   sdk: for logging.
  */
 export function findBaselineMatches(
   text: string | undefined,
   value: string,
-  source: ParamSource | undefined,
+  form: ValueForm,
   codecs: readonly Codec[],
   sdk?: HookSdk,
 ): BaselineMatch {
@@ -241,16 +234,18 @@ export function findBaselineMatches(
   if (first) {
     return { matches, needle: matchedText(text, first) };
   }
-  if (!text || !source || !DECODED_SOURCES.has(source)) {
+  if (!text || form === VERBATIM_FORM) {
     return { matches, needle: value };
   }
-  for (const form of serverDecodedForms(value, source, codecs)) {
-    const found = findAll(text, form.needle);
+  for (const decoded of serverDecodedForms(value, form, codecs)) {
+    const found = findAll(text, decoded.needle);
     if (found.length === 0) {
       continue;
     }
-    sdk?.hooks.log(`[Reflector++] "${value}" reflects after server ${form.decodedBy.id} decoding`);
-    return { matches: found, ...form };
+    sdk?.hooks.log(
+      `[Reflector++] "${value}" reflects after server ${decoded.decodedBy.id} decoding`,
+    );
+    return { matches: found, ...decoded };
   }
   return { matches: [], needle: value };
 }

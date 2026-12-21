@@ -1,5 +1,5 @@
 import { checkHeaderReflections } from "#analysis/headerReflection";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import { redirectShapes } from "#analysis/redirectShapes";
 import type { ProbeSpec } from "#core/http";
 import type { ParamSource, RequestParameter } from "#core/types";
@@ -333,6 +333,7 @@ describe("redirectShapes", () => {
       key: "next",
       value: "x",
       source,
+      form: formOf(source),
       method: "GET",
       code: 302,
     };

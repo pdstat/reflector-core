@@ -1,4 +1,4 @@
-import type { RequestParameter } from "#core/types";
+import { SOURCE, type RequestParameter } from "#core/types";
 
 const DOUBLE_SLASH = "//";
 const SLASH = "/";
@@ -61,7 +61,7 @@ export function redirectShapes(
   // path starts "//". The canary has no dot: a server that skips paths with an extension
   // ("/style.css") still redirects it, so the test's dot is percent-encoded: the browser
   // decodes it in the host.
-  if (param.source === "Path") {
+  if (param.source === SOURCE.Path) {
     return site.canSendDoubleSlashPath
       ? [{ value: `/${canary}`, end: canary, test: "/evil%2ecom", raw: true }]
       : [];

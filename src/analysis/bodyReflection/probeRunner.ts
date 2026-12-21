@@ -11,7 +11,14 @@ import { bodyScannable, isEventStream, isXmlContentType } from "#utils/http";
 import { allowedDetectionContextsFor, isLiteralContext } from "#utils/contexts";
 import { classifySeverity } from "#analysis/scoring";
 import { CONTEXT, prettyPrintContext, toCanonical } from "#analysis/contextMap";
-import type { EncodingVariant, JsTrap, RequestParameter, SeverityTier, UrlSink } from "#core/types";
+import {
+  SOURCE,
+  type EncodingVariant,
+  type JsTrap,
+  type RequestParameter,
+  type SeverityTier,
+  type UrlSink,
+} from "#core/types";
 import JsonResponseBodyPayloadGenerator from "#payload/jsonResponseBodyPayloadGenerator";
 import JsResponseBodyPayloadGenerator from "#payload/jsResponseBodyPayloadGenerator";
 import ResponseBodyPayloadGenerator from "#payload/responseBodyPayloadGenerator";
@@ -73,7 +80,7 @@ const ESCAPED_OUTCOME = "escaped";
 const JSON_IN_QUOTE = "jsonInQuote";
 
 // The SDK surface the probe runner uses: logging, and probes sent through the limiter.
-type ProbeSdk = Pick<ScanSdk, "hooks" | "options" | "requests" | "state">;
+type ProbeSdk = Pick<ScanSdk, "hooks" | "inputSources" | "options" | "requests" | "state">;
 
 type HtmlPage = InstanceType<typeof ResponseBodyPayloadGenerator>;
 
@@ -398,7 +405,7 @@ async function applySchemeLadder(
   const target = schemeTargetOf(ctxArr);
   // A request header never starts with a scheme the attacker chose: a Referer starts with
   // their http(s) origin, and a victim's browser sends no other header they pick.
-  if (!target || !sdk.options.extendedProbes || param.source === "Header") {
+  if (!target || !sdk.options.extendedProbes || param.source === SOURCE.Header) {
     return;
   }
   const hits = await runSchemeLadder(sdk, request, param);

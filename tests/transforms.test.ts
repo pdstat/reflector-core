@@ -5,7 +5,7 @@ import {
   takesAlternates,
 } from "#analysis/transforms";
 import { generateReport, buildStructuredDataBlock } from "#analysis/reporting";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { AnalyzedReflectedParameter, ReflectedParameter, RequestParameter } from "#core/types";
 import { runFixture, type ReplayFixture } from "./replay/replayHarness.js";
 import { unescape as lenientUnescape } from "node:querystring";
@@ -17,7 +17,7 @@ function injectedForms(source: RequestParameter["source"]): Record<string, strin
   return Object.fromEntries(
     alternatesFor("<").map((alternate) => [
       alternate.via,
-      alternateInjection({ source }, alternate),
+      alternateInjection({ form: formOf(source) }, alternate),
     ]),
   );
 }
@@ -123,15 +123,15 @@ describe("alternatesFor", () => {
   });
 
   test("values URL-decoded once, carried in JSON, or in a cookie or path segment take them", () => {
-    expect(takesAlternates({ source: "URL" })).toBe(true);
-    expect(takesAlternates({ source: "Body" })).toBe(true);
-    expect(takesAlternates({ source: "UrlJson" })).toBe(true);
-    expect(takesAlternates({ source: "BodyJsonRaw" })).toBe(true);
-    expect(takesAlternates({ source: "Cookie" })).toBe(true);
-    expect(takesAlternates({ source: "Path" })).toBe(true);
-    expect(takesAlternates({ source: "Header" })).toBe(false);
-    expect(takesAlternates({ source: "RawUrl" })).toBe(false);
-    expect(takesAlternates({ source: "UrlB64" })).toBe(false);
+    expect(takesAlternates({ form: formOf("URL") })).toBe(true);
+    expect(takesAlternates({ form: formOf("Body") })).toBe(true);
+    expect(takesAlternates({ form: formOf("UrlJson") })).toBe(true);
+    expect(takesAlternates({ form: formOf("BodyJsonRaw") })).toBe(true);
+    expect(takesAlternates({ form: formOf("Cookie") })).toBe(true);
+    expect(takesAlternates({ form: formOf("Path") })).toBe(true);
+    expect(takesAlternates({ form: formOf("Header") })).toBe(false);
+    expect(takesAlternates({ form: formOf("RawUrl") })).toBe(false);
+    expect(takesAlternates({ form: formOf("UrlB64") })).toBe(false);
   });
 
   test("a cookie gets the wire form; a path segment the decoded one, wire-only forms skipped", () => {

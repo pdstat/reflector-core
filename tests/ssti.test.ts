@@ -10,7 +10,7 @@ import {
 import { CONTEXT, toCanonical } from "#analysis/contextMap";
 import { classifySeverity } from "#analysis/scoring";
 import { gadgetFor } from "#analysis/gadgets";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { Exchange } from "#core/http";
 import type { RequestParameter } from "#core/types";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk } from "#fakes/caido";
@@ -161,7 +161,7 @@ describe("checkSsti", () => {
     });
     const { scan } = sdk;
     const params: RequestParameter[] = [
-      { key: "q", value: "1", source: "URL", method: "GET", code: 200 },
+      { key: "q", value: "1", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
     ];
     await checkSsti(request, response, sdk, params);
     expect(sends).toBe(1);

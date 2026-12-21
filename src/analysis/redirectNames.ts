@@ -94,6 +94,7 @@ export function redirectNameParams(
     key: PARAM_NAME_KEY,
     value: name,
     source: "ParamName",
+    form: "plus",
     parentKey: name,
   }));
 }

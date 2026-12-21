@@ -2,7 +2,7 @@ import { runCrlfLadder } from "#analysis/crlf";
 import { checkHeaderReflections } from "#analysis/headerReflection";
 import { classifySeverity } from "#analysis/scoring";
 import { generateReport } from "#analysis/reporting";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { AnalyzedReflectedParameter, RequestParameter } from "#core/types";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk } from "#fakes/caido";
 
@@ -66,6 +66,7 @@ const param: RequestParameter = {
   key: "q",
   value: "refval123",
   source: "URL",
+  form: formOf("URL"),
   method: "GET",
   code: 200,
 };

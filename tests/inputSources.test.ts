@@ -3,7 +3,7 @@ import { checkInputSources, sourcesIn } from "#analysis/inputSources";
 import { addPair, encodeForSource, mutateParamValue, rewritePair } from "#utils/query";
 import { generateReport } from "#analysis/reporting";
 import { gadgetFor } from "#analysis/gadgets";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { RequestParameter } from "#core/types";
 import { DEFAULT_NO_SNIFF_CONTENT_TYPES } from "./replay/replayHarness.js";
 import type { HttpRequest, Exchange, ProbeSpec } from "#core/http";
@@ -122,6 +122,7 @@ describe("pairs", () => {
       key: "k",
       value: "v",
       source,
+      form: formOf(source),
       method: "GET",
       code: 200,
       parentKey: "n",
@@ -129,7 +130,7 @@ describe("pairs", () => {
   }
 
   test("a parameter-name probe renames the pair, a raw-query probe sets its value", () => {
-    const sdk = { hooks: standardHooks(() => {}) };
+    const sdk = { hooks: standardHooks(() => {}), inputSources: testEngine.inputSources };
     const named = specOf({ query: "a=1&n=v", body: "", method: "GET" });
     mutateParamValue(named, param("ParamName"), "p%3Cq", sdk);
     expect(named.getQuery()).toBe("a=1&p%3Cq=v");

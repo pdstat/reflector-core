@@ -1,6 +1,6 @@
 import type { HttpRequest, HttpResponse } from "#core/http";
 import { CONTENT_TYPE_OVERRIDE_LABEL } from "#analysis/contextMap";
-import type { RequestParameter } from "#core/types";
+import { SOURCE, type RequestParameter } from "#core/types";
 import { isScanAborted, type ScanSdk } from "#core/scan";
 import { randomValue } from "#utils/text";
 import { encodeForSource, mutateParamValue } from "#utils/query";
@@ -47,7 +47,7 @@ export interface CrlfResult {
 
 // A request header cannot carry a raw line break: the request itself would split.
 function variantsFor(param: RequestParameter): CrlfVariant[] {
-  if (param.source !== "Header") {
+  if (param.source !== SOURCE.Header) {
     return CRLF_VARIANTS;
   }
   return CRLF_VARIANTS.filter((variant) => !/[\r\n]/.test(variant.decoded));

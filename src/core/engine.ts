@@ -1,5 +1,5 @@
 import type { Exchange, HttpRequest, HttpResponse } from "#core/http";
-import { extensionProblems, type Extension } from "#core/extensions";
+import { codecsOf, extensionProblems, inputSourcesOf, type Extension } from "#core/extensions";
 import type { EngineHooks } from "#core/hooks";
 import type { EngineOptions } from "#core/options";
 import { abortReason, isScanAborted, type Scan, type ScanSdk } from "#core/scan";
@@ -78,7 +78,7 @@ const SCANNED_METHODS = new Set(["GET", "POST"]);
  * An engine over `config`.
  *
  * Throws:
- *   Error: listing every problem with the extensions' ids.
+ *   Error: listing every problem with the extensions' ids and declared sources.
  */
 export function createEngine(config: EngineConfig): Engine {
   const problems = extensionProblems(config.extensions);
@@ -143,7 +143,8 @@ function followHostSignal(scan: Scan, signal: AbortSignal | undefined): void {
 function scanSdk(config: EngineConfig, scan: Scan): ScanSdk {
   const { extensions, hooks, options, state, transport } = config;
   return {
-    codecs: extensions,
+    codecs: codecsOf(extensions),
+    inputSources: inputSourcesOf(extensions),
     hooks,
     options,
     state,

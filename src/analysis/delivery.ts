@@ -1,4 +1,4 @@
-import { type AnalyzedReflectedParameter, SEVERITY_ORDER } from "#core/types";
+import { SOURCE, type AnalyzedReflectedParameter, SEVERITY_ORDER } from "#core/types";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 import { CONTEXT, toCanonical } from "#analysis/contextMap";
 import { classifySeverity } from "#analysis/scoring";
@@ -24,16 +24,15 @@ export function refererDrops(char: string): boolean {
   return REFERER_ENCODED.has(char) || SCHEME_VARIANTS.includes(char);
 }
 
-const HEADER_SOURCE = "Header";
 const ORIGIN_HEADER = "origin";
 const REFERER_HEADER = "referer";
 
 export function isRefererParam(param: { key?: string; source?: string }): boolean {
-  return param.source === HEADER_SOURCE && /^header:referer$/i.test(param.key ?? "");
+  return param.source === SOURCE.Header && /^header:referer$/i.test(param.key ?? "");
 }
 
 function requestHeaderName(param: AnalyzedReflectedParameter): string | undefined {
-  if (param.source !== "Header") {
+  if (param.source !== SOURCE.Header) {
     return undefined;
   }
   return param.name.replace(/^header:/i, "").toLowerCase();

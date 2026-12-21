@@ -26,19 +26,25 @@
           "description": "The parameter name, or its path for a nested JSON value."
         },
         "source": {
-          "enum": [
-            "URL",
-            "UrlJson",
-            "Cookie",
-            "Body",
-            "BodyJson",
-            "Header",
-            "Path",
-            "ParamName",
-            "RawUrl",
-            "UrlB64",
-            "BodyB64"
-          ]
+          "anyOf": [
+            {
+              "enum": [
+                "URL",
+                "UrlJson",
+                "Cookie",
+                "Body",
+                "BodyJson",
+                "Header",
+                "Path",
+                "ParamName",
+                "RawUrl",
+                "UrlB64",
+                "BodyB64"
+              ]
+            },
+            { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\/[a-z][A-Za-z0-9-]*$" }
+          ],
+          "description": "Where the request carries the param: one of the engine's own sources, or a contributed input source's \"owner/name\"."
         },
         "context": {
           "type": "string",

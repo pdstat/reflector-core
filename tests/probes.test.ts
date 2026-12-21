@@ -1,6 +1,6 @@
 import { sendProbe, modifyAmbiguousParameters } from "#analysis/bodyReflection/probes";
 import type { RequestParameter } from "#core/types";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { HttpRequest, HttpResponse, Exchange, ProbeSpec } from "#core/http";
 import type { ScanSdk } from "#core/scan";
 import {
@@ -58,9 +58,16 @@ describe("sendProbe", () => {
   test("mutates URL, Cookie, and Body parameters", async () => {
     const spec = makeRequestSpec({ query: "a=1", cookie: "sid=old; other=1", body: "foo=bar&x=y" });
     const params: RequestParameter[] = [
-      { key: "a", value: "NEW", source: "URL", method: "GET", code: 200 },
-      { key: "sid", value: "SESSION", source: "Cookie", method: "GET", code: 200 },
-      { key: "foo", value: "ZZ", source: "Body", method: "POST", code: 200 },
+      { key: "a", value: "NEW", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
+      {
+        key: "sid",
+        value: "SESSION",
+        source: "Cookie",
+        form: formOf("Cookie"),
+        method: "GET",
+        code: 200,
+      },
+      { key: "foo", value: "ZZ", source: "Body", form: formOf("Body"), method: "POST", code: 200 },
     ];
     const sent: Array<{ query: string; cookie: string[] | undefined; body: string | undefined }> =
       [];
@@ -88,7 +95,14 @@ describe("modifyAmbiguousParameters", () => {
   test("returns original when no ambiguous params", async () => {
     const input = fakeExchange(makeResponse(keywordsBody, 200), makeRequest("param=value"));
     const params: RequestParameter[] = [
-      { key: "param", value: "value", source: "URL", method: "GET", code: 200 },
+      {
+        key: "param",
+        value: "value",
+        source: "URL",
+        form: formOf("URL"),
+        method: "GET",
+        code: 200,
+      },
     ];
     const sdk = probeSdk(() => fakeExchange(makeResponse(keywordsBody, 200)));
     const [updatedInput, newParams] = await modifyAmbiguousParameters(sdk, input, params);
@@ -99,8 +113,8 @@ describe("modifyAmbiguousParameters", () => {
   test("bulk stabilization path updates all ambiguous params", async () => {
     const input = fakeExchange(makeResponse(keywordsBody, 200), makeRequest("a=1&b=2"));
     const params: RequestParameter[] = [
-      { key: "a", value: "x", source: "URL", method: "GET", code: 200 },
-      { key: "b", value: "y", source: "URL", method: "GET", code: 200 },
+      { key: "a", value: "x", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
+      { key: "b", value: "y", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
     ];
     const sdk = probeSdk(() => fakeExchange(makeResponse(keywordsBody, 200)));
     const [updatedInput, newParams] = await modifyAmbiguousParameters(sdk, input, params);
@@ -130,8 +144,8 @@ describe("modifyAmbiguousParameters", () => {
     );
     const input = fakeExchange(makeResponse(keywordsBody, 200), makeRequest("a=1&b=2"));
     const params: RequestParameter[] = [
-      { key: "a", value: "k", source: "URL", method: "GET", code: 200 },
-      { key: "b", value: "q", source: "URL", method: "GET", code: 200 },
+      { key: "a", value: "k", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
+      { key: "b", value: "q", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
     ];
     const [updatedInput, newParams] = await modifyAmbiguousParameters(sdk, input, params);
     // First ambiguous param should be updated (randomized value) second remains original (since unstable)
@@ -150,7 +164,7 @@ describe("modifyAmbiguousParameters", () => {
     const sdk = probeSdk(vi.fn((spec: ProbeSpec) => echo(spec)));
     const input = fakeExchange(makeResponse(keywordsBody, 200), makeRequest("page=1"));
     const params: RequestParameter[] = [
-      { key: "page", value: "1", source: "URL", method: "GET", code: 200 },
+      { key: "page", value: "1", source: "URL", form: formOf("URL"), method: "GET", code: 200 },
     ];
     const [updatedInput, newParams, own] = await modifyAmbiguousParameters(sdk, input, params);
     expect(updatedInput).toBe(input);

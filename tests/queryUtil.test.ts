@@ -1,3 +1,4 @@
+import { formOf, testEngine } from "#fakes/engine";
 import { standardHooks } from "#core/hooks";
 import { mutateParamValue } from "#utils/query";
 import type { ParamSource, RequestParameter } from "#core/types";
@@ -5,7 +6,7 @@ import type { ProbeSpec } from "#core/http";
 import { fakeSpec, type FakeHeaders } from "#fakes/caido";
 
 function sdk() {
-  return { hooks: standardHooks(vi.fn()) };
+  return { hooks: standardHooks(vi.fn()), inputSources: testEngine.inputSources };
 }
 
 interface SpecState {
@@ -43,6 +44,7 @@ describe("query utilities", () => {
         key: "b",
         value: "2",
         source: "URL",
+        form: formOf("URL"),
         method: "GET",
         code: 200,
       };
@@ -62,6 +64,7 @@ describe("query utilities", () => {
         key: "b",
         value: "2",
         source: "URL",
+        form: formOf("URL"),
         method: "GET",
         code: 200,
       };
@@ -78,6 +81,7 @@ describe("query utilities", () => {
         key: "q",
         value: "a%40b.com",
         source,
+        form: formOf(source),
         method: "GET",
         code: 200,
         valuePrefix: prefix,
@@ -92,6 +96,7 @@ describe("query utilities", () => {
         key: "email",
         value: "a@b.com",
         source: "BodyJsonRaw",
+        form: formOf("BodyJsonRaw"),
         jsonPath: ["email"],
         method: "POST",
         code: 200,
@@ -107,6 +112,7 @@ describe("query utilities", () => {
         key: "redirect%5Burl%5D",
         value: "%2Fhome",
         source: "URL",
+        form: formOf("URL"),
         method: "GET",
         code: 200,
       };
@@ -120,6 +126,7 @@ describe("query utilities", () => {
         key: "id",
         value: "2",
         source: "URL",
+        form: formOf("URL"),
         method: "GET",
         code: 200,
       };
@@ -133,6 +140,7 @@ describe("query utilities", () => {
         key: "msg",
         value: "hi",
         source: "Body",
+        form: formOf("Body"),
         method: "POST",
         code: 200,
       };
@@ -146,6 +154,7 @@ describe("query utilities", () => {
         key: "c",
         value: undefined,
         source: "URL",
+        form: formOf("URL"),
         method: "GET",
         code: 200,
       };
@@ -163,6 +172,7 @@ describe("query utilities", () => {
         key: "user.missing",
         value: undefined,
         source: "Body",
+        form: formOf("Body"),
         method: "POST",
         code: 200,
       };
@@ -176,6 +186,7 @@ describe("query utilities", () => {
         key: "b",
         value: "2",
         source: "Body",
+        form: formOf("Body"),
         method: "POST",
         code: 200,
       };
@@ -191,6 +202,7 @@ describe("query utilities", () => {
         key: "data.items[0].id",
         value: "orig",
         source: "BodyJson",
+        form: formOf("BodyJson"),
         method: "POST",
         code: 200,
         parentKey: "data",
@@ -211,6 +223,7 @@ describe("query utilities", () => {
         key: "data.val",
         value: "original",
         source: "BodyJson",
+        form: formOf("BodyJson"),
         method: "POST",
         code: 200,
         parentKey: "data",
@@ -230,6 +243,7 @@ describe("query utilities", () => {
         key: "body.outer.tag",
         value: "orig",
         source: "BodyJsonRaw",
+        form: formOf("BodyJsonRaw"),
         method: "POST",
         code: 200,
         jsonPath: ["outer", "tag"],
@@ -244,6 +258,7 @@ describe("query utilities", () => {
         key: "body.items[1]",
         value: "origvalue",
         source: "BodyJsonRaw",
+        form: formOf("BodyJsonRaw"),
         method: "POST",
         code: 200,
         jsonPath: ["items", "1"],
@@ -259,6 +274,7 @@ describe("query utilities", () => {
         key: "body.a.missing.deep",
         value: "v",
         source: "BodyJsonRaw",
+        form: formOf("BodyJsonRaw"),
         method: "POST",
         code: 200,
         jsonPath: ["a", "missing", "deep"],
@@ -275,6 +291,7 @@ describe("query utilities", () => {
         key: "config.user.name",
         value: "orig",
         source: "UrlJson",
+        form: formOf("UrlJson"),
         method: "GET",
         code: 200,
         parentKey: "config",
@@ -296,6 +313,7 @@ describe("query utilities", () => {
         key: "data.asin",
         value: "hello world",
         source: "BodyJson",
+        form: formOf("BodyJson"),
         method: "POST",
         code: 200,
         parentKey: "data",
@@ -312,6 +330,7 @@ describe("query utilities", () => {
         key: "sid",
         value: "abc123",
         source: "Cookie",
+        form: formOf("Cookie"),
         method: "GET",
         code: 200,
       };
@@ -325,6 +344,7 @@ describe("query utilities", () => {
         key: "header:User-Agent",
         value: "OriginalUA",
         source: "Header",
+        form: formOf("Header"),
         method: "GET",
         code: 200,
       };
@@ -338,6 +358,7 @@ describe("query utilities", () => {
         key: "path:1:originalvalue",
         value: "originalvalue",
         source: "Path",
+        form: formOf("Path"),
         method: "GET",
         code: 200,
       };
@@ -351,6 +372,7 @@ describe("query utilities", () => {
         key: "path:1:target",
         value: "target",
         source: "Path",
+        form: formOf("Path"),
         method: "GET",
         code: 200,
       };

@@ -113,11 +113,20 @@ const VALID_ENTRY = {
 
 describe("the REFLECTOR_DATA schema", () => {
   test.each([
-    ["source", SOURCES],
     ["severity", SEVERITIES],
     ["gadgetType", GADGET_TYPES],
   ] as const)("lists every %s the backend reports", (property, table) => {
     expect(schemaEnum(property)).toEqual(reported(table));
+  });
+
+  test("source is a built-in source the backend reports or a contributed one", () => {
+    const [builtIn, contributed] = schemaProperty("source").anyOf ?? [];
+    expect(sorted(builtIn?.enum ?? [])).toEqual(reported(SOURCES));
+    expect(contributed?.pattern).toBe(CONTRIBUTED_ID.source);
+  });
+
+  test("accepts a contributed input source's name as source", () => {
+    expect(reflectorDataProblems([{ ...VALID_ENTRY, source: "acme/graphql" }])).toEqual([]);
   });
 
   test("serverDecodes is a built-in decoding's id or a contributed codec's id", () => {

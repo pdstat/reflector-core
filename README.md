@@ -42,9 +42,14 @@ const result = await engine.scan({ request, response }, { shouldIncludeUnconfirm
 
 `extensions` lists what the engine runs, `DEFAULT_EXTENSIONS` being its own. A contributed
 extension has an id `owner/name`; `createEngine` throws, listing every problem, on an id that is
-malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). Codecs
-(`src/core/codec.ts`) are the one kind so far: the decodings a server may apply before it
-reflects a value, and the wrappings (base64, JWT) a value is unwrapped from and probed inside.
+malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). Two kinds
+so far:
+
+- Codecs (`src/core/codec.ts`): the decodings a server may apply before it reflects a value,
+  and the wrappings (base64, JWT) a value is unwrapped from and probed inside.
+- Input sources (`src/core/inputSource.ts`): where a request carries params, and how a probe is
+  put back. Each declares the `source` names its params carry, `owner/name` for a contributed
+  one, with the form the server reads the value in.
 
 ## Development
 

@@ -1,4 +1,5 @@
 import type { HttpRequest, HttpResponse, Exchange, ProbeSpec } from "#core/http";
+import type { ValueForm } from "#core/inputSource";
 import {
   type CorsExposure,
   type RequestParameter,
@@ -418,15 +419,16 @@ function redirectKindKey(param: RequestParameter, needles: string[]): RequestPar
 // The server URL-decodes a query, form or cookie value ("+" a space in a query or form pair),
 // so a header may hold the value as sent or its decoded text: a redirect URL sent as
 // https%3A%2F%2F... comes back in Location as https://...
-const PLUS_SPACE_SOURCES = new Set(["URL", "Body", "ParamName"]);
+const PLUS_FORM: ValueForm = "plus";
+const PERCENT_FORM: ValueForm = "percent";
 
 function headerNeedles(param: RequestParameter): string[] {
   const raw = param.value ?? "";
   let decoded = raw;
-  if (PLUS_SPACE_SOURCES.has(param.source)) {
+  if (param.form === PLUS_FORM) {
     decoded = safeDecodeURIComponent(raw.replace(/\+/g, " "));
   }
-  if (param.source === "Cookie") {
+  if (param.form === PERCENT_FORM) {
     decoded = safeDecodeURIComponent(raw);
   }
   return decoded === raw ? [raw] : [raw, decoded];
