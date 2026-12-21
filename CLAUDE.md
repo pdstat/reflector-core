@@ -34,6 +34,9 @@ pnpm duplication
 # src/ imports nothing host-specific and bundles for a browser
 node scripts/check-engine.ts
 
+# Compile to dist/, then check what npm would publish and that Node loads it (docs/adr/0024)
+pnpm build && node scripts/check-package.ts
+
 # The project's own lint rules (eslint-rules/)
 pnpm test:eslint-rules
 
@@ -64,14 +67,15 @@ are in `.github/workflows/ci.yml` (docs/adr/0014), the hooks in `.pre-commit-con
 - `src/payload/` — context detection and probe payloads for HTML, JS and JSON responses
 - `src/net/` — the per-domain probe limiter
 - `src/stores/`, `src/utils/` — tested-param stores held in `EngineState`, helpers
-- `tests/` — Vitest tests; `tests/fakes/` and `tests/replay/` (the replay harness and its
-  fixtures) are exported as `@pdstat/reflector-core/testing/*` for hosts' tests
+- `tests/` — Vitest tests; `tests/fakes/` and `tests/replay/replayHarness.ts` are published as
+  `@pdstat/reflector-core/testing/*` for hosts' tests
 - `contracts/` — the REFLECTOR_DATA schema and the context corpus
 
 `src/` uses no Node, DOM or Caido API and imports only itself and browser-safe packages
 (`node-html-parser`, `tldts`); `engine-globals.d.ts` declares the host globals it uses.
 Source is imported through `package.json` `imports`, such as `#analysis/contextMap`
-(docs/adr/0016).
+(docs/adr/0016); the repo's tools read the `.ts` files through the `reflector-core-source`
+condition, and the published package resolves to `dist/` (docs/adr/0024).
 
 ## Testing
 

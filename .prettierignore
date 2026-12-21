@@ -1,5 +1,6 @@
 pnpm-lock.yaml
 reports/
 coverage/
+dist/
 # Golden contract files: written by tests, compared byte for byte
 contracts/context-corpus/

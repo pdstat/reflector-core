@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node", "vitest/globals"],
+    "rootDir": ".",
+    "outDir": "dist",
+    "declaration": true,
+    "sourceMap": false
+  },
+  "include": [
+    "src/**/*.ts",
+    "tests/fakes/*.ts",
+    "tests/replay/replayHarness.ts",
+    "tests/contracts/setup.ts"
+  ]
+}

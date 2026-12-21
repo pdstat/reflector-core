@@ -1,5 +1,6 @@
 node_modules/
 coverage/
+dist/
 reports/
 .DS_Store
 # Local real-traffic fixtures (never commit real traffic)
