@@ -48,6 +48,7 @@ function makeSdk() {
     hooks: standardHooks(vi.fn()),
     options: { ...DEFAULT_ENGINE_OPTIONS },
     state: testEngine.state,
+    codecs: testEngine.codecs,
   };
 }
 

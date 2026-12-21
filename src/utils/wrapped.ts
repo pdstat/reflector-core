@@ -1,4 +1,4 @@
-import type { Wrapping } from "#core/types";
+import { CODEC_IDS, isWrapping, type Codec, type CodecInput } from "#core/codec";
 import { decodeBase64, decodeUtf8, encodeBase64, encodeUtf8 } from "#utils/base64";
 
 // Values wrapped in base64 or a JWT (docs/reflection-gap-plan.md, Q15). A wrapped value is
@@ -23,14 +23,12 @@ function base64Text(value: string): string | undefined {
 }
 
 // An alphanumeric value fits either alphabet: padded-length ones are read as standard.
-function base64Wrapping(value: string): Wrapping | undefined {
-  if (URL_B64.test(value) && (/[-_]/.test(value) || value.length % BASE64_GROUP !== 0)) {
-    return "base64url";
-  }
-  if (STD_B64.test(value) && value.length % BASE64_GROUP === 0) {
-    return "base64";
-  }
-  return undefined;
+function isBase64Url(value: string): boolean {
+  return URL_B64.test(value) && (/[-_]/.test(value) || value.length % BASE64_GROUP !== 0);
+}
+
+function isStandardBase64(value: string): boolean {
+  return STD_B64.test(value) && value.length % BASE64_GROUP === 0 && !isBase64Url(value);
 }
 
 function jwtPayload(value: string): string | undefined {
@@ -42,26 +40,59 @@ function jwtPayload(value: string): string | undefined {
   return base64Text(payload);
 }
 
-export function unwrap(value: string): { wrapping: Wrapping; text: string } | undefined {
-  if (value.length < MIN_WRAPPED_LEN) {
-    return undefined;
-  }
-  if (JWT.test(value)) {
-    const text = jwtPayload(value);
-    return text === undefined ? undefined : { wrapping: "jwt", text };
-  }
-  const wrapping = base64Wrapping(value);
-  const text = wrapping ? base64Text(value) : undefined;
-  return wrapping && text !== undefined ? { wrapping, text } : undefined;
+function jwtText({ value }: CodecInput): string | undefined {
+  return value.length >= MIN_WRAPPED_LEN && JWT.test(value) ? jwtPayload(value) : undefined;
 }
 
-// `original` supplies a JWT's header and signature, which are kept as they were: a server
-// that reflects a claim of the changed token did not verify its signature.
-export function rewrap(wrapping: Wrapping, original: string, text: string): string {
-  const bytes = encodeUtf8(text);
-  if (wrapping !== "jwt") {
-    return encodeBase64(bytes, wrapping === "base64url");
-  }
+function base64UrlText({ value }: CodecInput): string | undefined {
+  return value.length >= MIN_WRAPPED_LEN && isBase64Url(value) ? base64Text(value) : undefined;
+}
+
+function standardBase64Text({ value }: CodecInput): string | undefined {
+  return value.length >= MIN_WRAPPED_LEN && isStandardBase64(value) ? base64Text(value) : undefined;
+}
+
+// A JWT keeps the header and signature of the token it came from: a server that reflects a
+// claim of the changed token did not verify its signature.
+function jwtWith(text: string, original: string): string {
   const [header, , signature] = original.split(".");
-  return `${String(header)}.${encodeBase64(bytes, true)}.${String(signature)}`;
+  return `${String(header)}.${encodeBase64(encodeUtf8(text), true)}.${String(signature)}`;
+}
+
+export const WRAPPINGS: readonly Codec[] = Object.freeze([
+  Object.freeze({
+    kind: "codec",
+    id: CODEC_IDS.jwt,
+    label: "a JWT's claims",
+    decode: jwtText,
+    encode: jwtWith,
+  } as const),
+  Object.freeze({
+    kind: "codec",
+    id: CODEC_IDS.base64url,
+    label: "base64url",
+    decode: base64UrlText,
+    encode: (text: string) => encodeBase64(encodeUtf8(text), true),
+  } as const),
+  Object.freeze({
+    kind: "codec",
+    id: CODEC_IDS.base64,
+    label: "base64",
+    decode: standardBase64Text,
+    encode: (text: string) => encodeBase64(encodeUtf8(text), false),
+  } as const),
+]);
+
+/** The first wrapping in `codecs` the value is in, and its text. */
+export function unwrap(
+  value: string,
+  codecs: readonly Codec[],
+): { wrapping: Codec; text: string } | undefined {
+  for (const codec of codecs) {
+    const text = isWrapping(codec) ? codec.decode({ value }) : undefined;
+    if (text !== undefined) {
+      return { wrapping: codec, text };
+    }
+  }
+  return undefined;
 }

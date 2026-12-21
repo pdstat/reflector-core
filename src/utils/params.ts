@@ -1,6 +1,7 @@
 import type { HttpRequest, ProbeSpec } from "#core/http";
 import type { EngineOptions, OptionsSdk } from "#core/options";
-import type { ParamSource, RequestParameter, Wrapping } from "#core/types";
+import { CODEC_IDS, type Codec, type CodecSdk } from "#core/codec";
+import type { ParamSource, RequestParameter } from "#core/types";
 import { buildEndpoint } from "#utils/http";
 import type { StateSdk } from "#core/state";
 import type { TestedParamStore } from "#stores/paramStore";
@@ -150,24 +151,36 @@ function extractJsonStringValues(parentKey: string, rawValue: string): JsonSubPa
 }
 
 interface WrappedSubParam extends JsonSubParam {
-  wrapping: Wrapping;
+  wrapping: Codec;
   jsonPath: string[];
+}
+
+const BASE64_TAG = "b64";
+const BASE64_IDS: ReadonlySet<string> = new Set([CODEC_IDS.base64, CODEC_IDS.base64url]);
+
+// How a wrapped param's key names its wrapping: "b64" for either base64, else the codec's id.
+function wrappingTag(wrapping: Codec): string {
+  return BASE64_IDS.has(wrapping.id) ? BASE64_TAG : wrapping.id;
 }
 
 // A base64 or JWT value (docs/reflection-gap-plan.md, Q15): its JSON string leaves, or its
 // whole text when that is not JSON. A JWT is always JSON; only its claims are probed.
-function extractWrappedValues(parentKey: string, rawValue: string): WrappedSubParam[] {
+function extractWrappedValues(
+  parentKey: string,
+  rawValue: string,
+  codecs: readonly Codec[],
+): WrappedSubParam[] {
   let decoded: string;
   try {
     decoded = decodeURIComponent(rawValue);
   } catch {
     return [];
   }
-  const found = unwrap(decoded);
+  const found = unwrap(decoded, codecs);
   if (!found) {
     return [];
   }
-  const tag = `${parentKey}[${found.wrapping === "jwt" ? "jwt" : "b64"}]`;
+  const tag = `${parentKey}[${wrappingTag(found.wrapping)}]`;
   const parsed = jsonObjectOf(found.text);
   if (parsed) {
     return collectJsonStringLeaves(parsed).map((leaf) => ({
@@ -178,7 +191,7 @@ function extractWrappedValues(parentKey: string, rawValue: string): WrappedSubPa
       wrapping: found.wrapping,
     }));
   }
-  if (found.wrapping === "jwt" || found.text.length < MIN_JSON_STRING_LEN) {
+  if (found.wrapping.id === CODEC_IDS.jwt || found.text.length < MIN_JSON_STRING_LEN) {
     return [];
   }
   return [{ key: tag, value: found.text, parentKey, jsonPath: [], wrapping: found.wrapping }];
@@ -250,6 +263,7 @@ interface EnumerationContext {
   isTracking: boolean;
   params: RequestParameter[];
   options: EngineOptions;
+  codecs: readonly Codec[];
 }
 
 interface BaseParam {
@@ -291,7 +305,7 @@ function addWrappedParams(
   value: string,
   sources: PairSources,
 ) {
-  for (const sub of extractWrappedValues(key, value)) {
+  for (const sub of extractWrappedValues(key, value, ctx.codecs)) {
     addParam(
       ctx,
       { key: sub.key, value: sub.value, source: sources.wrapped },
@@ -482,10 +496,11 @@ function createContext(
   spec: ProbeSpec,
   responseCode: number | undefined,
   isTracking: boolean,
-  sdk: OptionsSdk & StateSdk,
+  sdk: OptionsSdk & StateSdk & CodecSdk,
 ): EnumerationContext {
   return {
     options: sdk.options,
+    codecs: sdk.codecs,
     endpoint: buildEndpoint(spec),
     respCode: typeof responseCode === "number" ? responseCode : 0,
     store: sdk.state.bodyParams,
@@ -499,7 +514,7 @@ function createContext(
 // Set track=false to avoid paramStore mutations (e.g., header-only scans)
 export function enumerateRequestParameters(
   requestOrSpec: HttpRequest | ProbeSpec,
-  sdk: OptionsSdk & StateSdk,
+  sdk: OptionsSdk & StateSdk & CodecSdk,
   responseCode?: number,
   shouldTrack: boolean = true,
 ): RequestParameter[] {

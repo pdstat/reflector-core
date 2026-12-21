@@ -1,4 +1,5 @@
 import type { HttpRequest, Exchange } from "#core/http";
+import { CODEC_IDS } from "#core/codec";
 import type { EngineHooks, HookSdk } from "#core/hooks";
 import type { AnalyzedReflectedParameter, RequestParameter, UrlSink } from "#core/types";
 import { type ScanSdk, whenAborted, isAborted } from "#core/scan";
@@ -267,6 +268,10 @@ function withMetaBody(
   };
 }
 
+function isUpperCased(baseline: BaselineMatch): boolean {
+  return baseline.decodedBy?.id === CODEC_IDS.upper;
+}
+
 async function checkParameter(
   scan: BodyScan,
   param: RequestParameter,
@@ -286,7 +291,7 @@ async function checkParameter(
   // Params start together: without a turn each, every param's baseline search (several
   // scans of the body when there is no literal echo) runs in one block.
   await sdk.hooks.yieldToHost();
-  const baseline = findBaselineMatches(bodyText, param.value, param.source, sdk);
+  const baseline = findBaselineMatches(bodyText, param.value, param.source, sdk.codecs, sdk);
   if (baseline.matches.length === 0) {
     // An encoded echo matters where the browser decodes it (HTML); in a script or JSON
     // response it is only the value passed along, usually in another URL.
@@ -296,8 +301,7 @@ async function checkParameter(
     return undefined; // strict: no literal echo
   }
   // Probe markers are lowercase: where the server upper-cases the value, read probes folded.
-  const probing =
-    baseline.decodedBy === "upper" ? { ...scan, sdk: withLowerCasedProbes(scan.sdk) } : scan;
+  const probing = isUpperCased(baseline) ? { ...scan, sdk: withLowerCasedProbes(scan.sdk) } : scan;
   const found = await probeReflection(probing, param, baseline);
   return found && baseline.decodedBy ? { ...found, serverDecodes: baseline.decodedBy } : found;
 }
@@ -662,7 +666,7 @@ function unverifiedJwtFinding(
   graded: Graded,
 ): ReflectedParameter | undefined {
   const { scan, baseline } = outcome;
-  const isJwt = outcome.param.wrapping === "jwt";
+  const isJwt = outcome.param.wrapping?.id === CODEC_IDS.jwt;
   if (!outcome.run.probes.reflected || !isJwt || isAborted(scan.sdk.scan)) {
     return undefined;
   }
@@ -893,7 +897,7 @@ function overridingFinding(
 }
 
 function unverifiedJwt(param: RequestParameter): { gadget?: "unverified-jwt" } {
-  return param.wrapping === "jwt" ? { gadget: "unverified-jwt" } : {};
+  return param.wrapping?.id === CODEC_IDS.jwt ? { gadget: "unverified-jwt" } : {};
 }
 
 // Counts a value whose probes completed without a confirmed reflection towards the

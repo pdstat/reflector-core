@@ -1,3 +1,4 @@
+import { codec } from "#fakes/engine";
 import type { AnalyzedReflectedParameter } from "#core/types";
 import { testEngine } from "#fakes/engine";
 import { runFixture, type EscapeSpec, type ReflectionSpec } from "./replay/replayHarness.js";
@@ -80,6 +81,6 @@ describe.each([
       "refval123<x",
       stripThenDecode,
     );
-    expect(finding).toMatchObject({ confirmed: true, serverDecodes: "entity" });
+    expect(finding).toMatchObject({ confirmed: true, serverDecodes: codec("entity") });
   });
 });

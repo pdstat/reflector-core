@@ -1,4 +1,6 @@
-import type { GadgetType, ParamSource, ServerDecoder, SeverityTier } from "#core/types";
+import { CONTRIBUTED_ID } from "#core/extensions";
+import type { GadgetType, ParamSource, SeverityTier } from "#core/types";
+import { SERVER_DECODINGS } from "#utils/serverDecodings";
 
 import { reflectorDataProblems, reflectorDataSchema } from "./reflectorData";
 
@@ -26,18 +28,6 @@ const SEVERITIES = {
   low: true,
   info: true,
 } as const satisfies Record<SeverityTier, true>;
-
-const SERVER_DECODERS = {
-  plus: true,
-  url3: true,
-  entity: true,
-  js: true,
-  nfkc: true,
-  css: true,
-  percentU: true,
-  upper: true,
-  lower: true,
-} as const satisfies Record<ServerDecoder, true>;
 
 const GADGET_TYPES = {
   "name-control": true,
@@ -83,16 +73,24 @@ const GADGET_TYPES = {
 } as const satisfies Record<GadgetType, true>;
 
 interface SchemaProperty {
-  enum: string[];
+  enum?: string[];
+  pattern?: string;
+  anyOf?: SchemaProperty[];
 }
 
-function schemaEnum(property: string): string[] {
+function schemaProperty(property: string): SchemaProperty {
   const defs = reflectorDataSchema["$defs"] as {
     entry: { properties: Record<string, SchemaProperty> };
   };
-  return [...(defs.entry.properties[property]?.enum ?? [])].sort((left, right) =>
-    left.localeCompare(right),
-  );
+  return defs.entry.properties[property] ?? {};
+}
+
+function sorted(names: readonly string[]): string[] {
+  return [...names].sort((left, right) => left.localeCompare(right));
+}
+
+function schemaEnum(property: string): string[] {
+  return sorted(schemaProperty(property).enum ?? []);
 }
 
 function reported(table: Record<string, boolean>): string[] {
@@ -117,10 +115,21 @@ describe("the REFLECTOR_DATA schema", () => {
   test.each([
     ["source", SOURCES],
     ["severity", SEVERITIES],
-    ["serverDecodes", SERVER_DECODERS],
     ["gadgetType", GADGET_TYPES],
   ] as const)("lists every %s the backend reports", (property, table) => {
     expect(schemaEnum(property)).toEqual(reported(table));
+  });
+
+  test("serverDecodes is a built-in decoding's id or a contributed codec's id", () => {
+    const [builtIn, contributed] = schemaProperty("serverDecodes").anyOf ?? [];
+    expect(sorted(builtIn?.enum ?? [])).toEqual(
+      sorted(SERVER_DECODINGS.map((decoding) => decoding.id)),
+    );
+    expect(contributed?.pattern).toBe(CONTRIBUTED_ID.source);
+  });
+
+  test("accepts a contributed codec's id as serverDecodes", () => {
+    expect(reflectorDataProblems([{ ...VALID_ENTRY, serverDecodes: "acme/rot13" }])).toEqual([]);
   });
 
   test("accepts a confirmed entry, an unconfirmed info entry and a gadget", () => {
@@ -150,6 +159,8 @@ describe("the REFLECTOR_DATA schema", () => {
     ["a gadget type on a non-gadget", { gadgetType: "rfd" }],
     ["an unknown gadget type", { gadget: true, gadgetType: "not-a-gadget" }],
     ["an unknown source", { source: "BodyJsonRaw" }],
+    ["an unknown built-in decoding", { serverDecodes: "rot13" }],
+    ["a wrapping as serverDecodes", { serverDecodes: "base64" }],
     ["no reflections", { reflections: 0 }],
     ["a repeated char", { chars: ["<", "<"] }],
     ["an empty char", { chars: [""] }],

@@ -23,6 +23,7 @@ Until the public entry point is added, modules are imported by path:
 
 ```ts
 import { createEngine } from "@pdstat/reflector-core/core/engine";
+import { DEFAULT_EXTENSIONS } from "@pdstat/reflector-core/core/extensions";
 import { standardHooks } from "@pdstat/reflector-core/core/hooks";
 import { DEFAULT_ENGINE_OPTIONS } from "@pdstat/reflector-core/core/options";
 import { createEngineState } from "@pdstat/reflector-core/core/state";
@@ -32,11 +33,18 @@ const engine = createEngine({
   transport, // { capabilities, send(spec, { signal, timeouts }) }
   hooks: standardHooks(console.log),
   state: createEngineState(() => ({ concurrency: 2, rps: 5 })),
+  extensions: DEFAULT_EXTENSIONS,
 });
 const result = await engine.scan({ request, response }, { shouldIncludeUnconfirmed: false });
 ```
 
 `result.status` is `complete`, with every reflection found, or `aborted`, with the reason.
+
+`extensions` lists what the engine runs, `DEFAULT_EXTENSIONS` being its own. A contributed
+extension has an id `owner/name`; `createEngine` throws, listing every problem, on an id that is
+malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`). Codecs
+(`src/core/codec.ts`) are the one kind so far: the decodings a server may apply before it
+reflects a value, and the wrappings (base64, JWT) a value is unwrapped from and probed inside.
 
 ## Development
 

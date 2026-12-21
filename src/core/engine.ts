@@ -1,4 +1,5 @@
 import type { Exchange, HttpRequest, HttpResponse } from "#core/http";
+import { extensionProblems, type Extension } from "#core/extensions";
 import type { EngineHooks } from "#core/hooks";
 import type { EngineOptions } from "#core/options";
 import { abortReason, isScanAborted, type Scan, type ScanSdk } from "#core/scan";
@@ -32,6 +33,8 @@ export interface EngineConfig {
   hooks: EngineHooks;
   /** Kept by the host across engines, so limits and tested params carry over. */
   state: EngineState;
+  /** What the engine runs, in order: `DEFAULT_EXTENSIONS`, added to or filtered by id. */
+  extensions: readonly Extension[];
 }
 
 /** How one exchange is scanned. */
@@ -71,8 +74,17 @@ export interface Engine {
 const HOST_ABORT = "aborted by the host";
 const SCANNED_METHODS = new Set(["GET", "POST"]);
 
-/** An engine over `config`. */
+/**
+ * An engine over `config`.
+ *
+ * Throws:
+ *   Error: listing every problem with the extensions' ids.
+ */
 export function createEngine(config: EngineConfig): Engine {
+  const problems = extensionProblems(config.extensions);
+  if (problems.length > 0) {
+    throw new Error(`Cannot create the engine:\n- ${problems.join("\n- ")}`);
+  }
   return { scan: (exchange, options) => scanExchange(config, exchange, options) };
 }
 
@@ -129,8 +141,9 @@ function followHostSignal(scan: Scan, signal: AbortSignal | undefined): void {
 
 // Every probe of the scan goes through the state's limiter, so none bypasses the limits.
 function scanSdk(config: EngineConfig, scan: Scan): ScanSdk {
-  const { hooks, options, state, transport } = config;
+  const { extensions, hooks, options, state, transport } = config;
   return {
+    codecs: extensions,
     hooks,
     options,
     state,

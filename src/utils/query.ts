@@ -1,7 +1,6 @@
 import type { ProbeSpec } from "#core/http";
 import type { EngineHooks, HookSdk } from "#core/hooks";
 import type { ParamSource, RequestParameter } from "#core/types";
-import { rewrap, unwrap } from "#utils/wrapped";
 import { randomValue } from "#utils/text";
 
 // What a browser leaves raw in a query string. A reflection of the raw query carries only
@@ -174,17 +173,18 @@ function rewrappedValue(
   newValue: string,
 ): string | undefined {
   const original = decodeURIComponent(raw);
-  const found = unwrap(original);
-  if (!found || found.wrapping !== param.wrapping) {
+  const wrapping = param.wrapping;
+  const found = wrapping?.encode ? wrapping.decode({ value: original }) : undefined;
+  if (!wrapping?.encode || found === undefined) {
     return undefined;
   }
   let text = newValue;
   if (param.jsonPath?.length) {
-    const json: unknown = JSON.parse(found.text);
+    const json: unknown = JSON.parse(found);
     setJsonLeaf(json, param.jsonPath, newValue);
     text = JSON.stringify(json);
   }
-  return encodeURIComponent(rewrap(found.wrapping, original, text));
+  return encodeURIComponent(wrapping.encode(text, original));
 }
 
 // Puts `text` as it is in place of a Path param's segment (key `path:<index>:...`, counting
