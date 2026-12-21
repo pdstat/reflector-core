@@ -1,0 +1,97 @@
+# 0025. Extension API
+
+## Status
+
+Accepted
+
+## Context
+
+ADR-0023 opens the engine to contributors through `Check`, `Enricher`, `InputSource`, `Codec`
+and `SeverityRule`, with the built-ins registered the same way. Today `scanExchange` in
+`src/core/engine.ts` hard-codes the pipeline: header, body, input-source and cache checks run in
+parallel behind one body gate, the Content-Type body context and SSTI then use the params the
+header and body checks saw reflected, and delivery, cacheability and JSONP registration enrich
+the results in turn. Options are one flat `EngineOptions`, state is fixed fields of
+`EngineState`, and every module is importable by deep path, so all of it is public API.
+
+## Decision
+
+**Registration.** `createEngine({ options, transport, hooks, state, extensions })` takes the
+extensions as a list; an engine never changes after it is created. The core exports
+`DEFAULT_EXTENSIONS`, its own checks, enrichers, sources, codecs and rules: an integrator
+passes it, adds to it or filters it by id. Nothing is registered implicitly.
+
+**Ids.** Every extension has an id: plain for the core's (`body`, `ssti`, `cacheability`),
+`owner/name` for a contributed one (`acme/graphql`). The id keys the extension's options, its
+state and its errors. `createEngine` rejects a duplicate id.
+
+**Options.** Engine-wide settings (`noSniffContentTypes`, `extendedProbes`) stay top level;
+each extension's are under its id, with defaults and a `validate(options)` the extension
+declares. `createEngine` validates every extension's options and throws once, listing every
+problem. The flat fields of `EngineOptions` move to their extensions as each moves onto its
+interface.
+
+**State.** An extension that remembers across scans declares `createState()`. The host-held
+`EngineState` keeps one value per extension id, so state outlives an engine as it does today;
+a check or enricher sees its own as `ctx.state`.
+
+**Check.** `{ id, needs?, applies?(exchange, ctx), run(ctx) }`. `run` resolves to the
+reflections it found. `ctx` holds the exchange, `send(spec)` (through the state's limiter and
+the scan's abort signal), the transport's capabilities, the hooks, the check's options and
+state, `shouldIncludeUnconfirmed`, and `needs`: the results of the checks it named. The engine
+runs every check whose needs are met in parallel, and rejects a missing or circular need at
+`createEngine`. `applies` is the check's own gate; the core exports the body gate it uses
+today as a helper. A check that does not apply is skipped, not reported. `ScanSdk` stays
+internal.
+
+**Enricher.** `{ id, enrich(reflections, ctx) }`, run in list order, each on the previous one's
+output. It may change or add fields of a reflection, never drop or add one: the engine compares
+the counts.
+
+**InputSource.** `{ id, enumerate(request, ctx), inject(spec, param, value) }`: it finds params
+and puts a probe value back. A param's `source` is the source's id, a string.
+
+**Codec.** `{ id, encode(value), decode(text) }`: a named, reversible encoding. It covers the
+decodings the engine detects (`plus`, `url3`, `entity`, `js`, `nfkc`, `css`, `percentU`, case
+folding) and the wrappings re-applied to probes (`base64`, `base64url`, `jwt`). The encoded
+forms of single breakout chars (`transforms.ts`) stay internal with context detection.
+
+**SeverityRule.** The ordered rules of `src/analysis/scoring.ts` are one built-in rule. A
+contributed rule returns a tier or nothing, and the severity is the highest of the built-in's
+and theirs: a contributed rule can raise a finding, never lower it.
+
+**Failures.** `ScanResult` carries `errors: { extension, stage, message }[]`, complete or
+aborted. A check or source that throws is recorded and the scan goes on without it; an
+enricher that throws, or changes the count, is recorded and its output dropped, the reflections
+kept. Abort is not an error: it still aborts the whole scan.
+
+**Public entry.** The package root, `@pdstat/reflector-core`, exports `createEngine`, the result
+and extension types, `DEFAULT_EXTENSIONS` and the helpers extensions use. Deep imports keep
+working through 0.x; at 1.0 `exports` keeps only the root, `./testing/*` and `./contracts/*`.
+
+During 0.x the signatures above may change as the built-ins move onto them; they are fixed at
+1.0.
+
+## Alternatives considered
+
+- `engine.use(extension)` after creation: an engine could change between scans, options could
+  not all be validated at once, and the plugin builds one engine per scan anyway.
+- Built-ins always on, switched off by options: an integrator could not replace one, and the
+  engine would hold extensions the list does not show.
+- Fixed phases (independent checks, then dependent ones) or a shared context checks await:
+  phases cannot say which results a check uses, and awaiting hides dependency cycles until a
+  scan hangs.
+- Flat options: contributed checks would add fields to a type the core owns.
+- One engine-level gate: the cache check already ignores it, and a contributed check would
+  have to fit it.
+- Highest tier over separate rules, or first rule by priority: either changes today's
+  severities or lets a contributed rule lower a finding.
+- Deep paths as the documented API: semver would cover every file.
+
+## Consequences
+
+Steps 16 to 19 of the plan (Reflector++'s `docs/reflector-core-plan.md`) move codecs, input sources, checks, enrichers and severity onto
+these interfaces, each with an empty vuln-reflector suite diff. Reflector++ moves from deep
+imports to the package root, and maps its settings onto per-extension options. A contributed
+check is trusted code, run without a sandbox (ADR-0023), but cannot reach the limiter, the
+other extensions' state or the abort signal except through its context.
