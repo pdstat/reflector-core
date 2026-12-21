@@ -95,7 +95,19 @@ Contract tests (docs/adr/0011) guard the outputs other programs read:
   with `npx vitest run tests/contracts -u` and review its diff.
 
 Reflector++ runs this engine against its deliberately vulnerable test server (vuln-reflector)
-and its real-traffic fixtures: a detection change is checked there before release.
+and its real-traffic fixtures: a detection change is checked there before release, with
+Reflector++ linked to this clone's `dist/` (Reflector++'s CLAUDE.md, "Engine").
+
+## Releasing
+
+1. A PR sets the new `version` in `package.json` (0.x: a minor for an API change, a patch
+   otherwise); merge it.
+2. On the merged `main`, tag and push: `git tag -a vX.Y.Z -m X.Y.Z && git push origin vX.Y.Z`.
+3. `.github/workflows/release.yml` checks the tag against `package.json`, runs the checks and
+   publishes with provenance. npm trusts that workflow (trusted publishing): there is no npm
+   token, and the package refuses token publishes (docs/adr/0024).
+4. Check it: `npm view @pdstat/reflector-core@X.Y.Z dist.attestations`, then pin `X.Y.Z` in
+   Reflector++.
 
 ## Context detection is mirrored in param-repeater
 
@@ -104,3 +116,5 @@ canonical context names, using a Java port of `payload/responseBodyPayloadGenera
 `analysis/bodyReflection/contextResolution.ts`, `analysis/contextMap.ts`,
 `analysis/bodyReflection/context.ts` and `payload/jsResponseBodyPayloadGenerator.ts`. When a
 change moves a context, the context corpus test fails; its diff is what to tell that side.
+There, `scripts/reflector-parity/generate.sh /path/to/reflector-core` re-runs this code over its
+parity corpus (it bundles `src/` under the `reflector-core-source` condition).
