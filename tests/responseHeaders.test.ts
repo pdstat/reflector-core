@@ -4,7 +4,7 @@ import { classifySeverity } from "#analysis/scoring";
 import { gadgetFor } from "#analysis/gadgets";
 import { checkHeaderReflections } from "#analysis/headerReflection";
 import { generateReport } from "#analysis/reporting";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { RequestParameter } from "#core/types";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk } from "#fakes/caido";
 
@@ -166,6 +166,7 @@ describe("applyBodyContext for Content-Disposition", () => {
       key,
       value: "v",
       source: "URL",
+      form: formOf("URL"),
       method: "GET",
       code: 200,
     };

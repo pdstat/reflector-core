@@ -1,4 +1,5 @@
 import type { Codec } from "#core/codec";
+import type { ValueForm } from "#core/inputSource";
 
 export type RawQueryCache = "unkeyed" | "decoded-key" | "raw-key";
 
@@ -15,6 +16,28 @@ export type ParamSource =
   | "RawUrl"
   | "UrlB64"
   | "BodyB64";
+
+/** The engine's own source names, to compare a param's source against. */
+export const SOURCE = {
+  URL: "URL",
+  UrlJson: "UrlJson",
+  Cookie: "Cookie",
+  Body: "Body",
+  BodyJson: "BodyJson",
+  BodyJsonRaw: "BodyJsonRaw",
+  Header: "Header",
+  Path: "Path",
+  ParamName: "ParamName",
+  RawUrl: "RawUrl",
+  UrlB64: "UrlB64",
+  BodyB64: "BodyB64",
+} as const satisfies { [Name in ParamSource]: Name };
+
+/** A contributed input source's name for its params, "owner/name" (docs/adr/0025). */
+export type ContributedSource = `${string}/${string}`;
+
+/** The `source` of a param: one of the engine's own, or a contributed input source's. */
+export type SourceName = ParamSource | ContributedSource;
 
 // A form a char got through in: the text sent, its catalogue name (analysis/transforms.ts), and
 // the layer that turned it back into the char. "server": the response holds the raw char.
@@ -145,7 +168,7 @@ export interface ReflectedParameter {
   reflectionCount?: number;
   context: string;
   aggressive?: string[] | undefined;
-  source?: ParamSource | undefined;
+  source?: SourceName | undefined;
   headers?: string[];
   value?: string | undefined;
   severity: SeverityTier;
@@ -192,7 +215,9 @@ export interface AnalyzedReflectedParameter extends ReflectedParameter {
 export interface RequestParameter {
   key: string;
   value: string | undefined;
-  source: ParamSource;
+  source: SourceName;
+  // How the server reads the value, as the param's input source declares it.
+  form: ValueForm;
   method: string;
   code: number;
   parentKey?: string;

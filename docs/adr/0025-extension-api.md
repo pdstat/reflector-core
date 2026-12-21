@@ -48,8 +48,11 @@ internal.
 output. It may change or add fields of a reflection, never drop or add one: the engine compares
 the counts.
 
-**InputSource.** `{ id, enumerate(request, ctx), inject(spec, param, value) }`: it finds params
-and puts a probe value back. A param's `source` is the source's id, a string.
+**InputSource.** `{ id, sources, enumerate(spec, ctx), inject(spec, param, value) }`: it finds
+params and puts a probe value back. A param's `source` is one of the names in `sources`, each
+with its value form (`plus`, `percent`, `decoded` or `verbatim`), which decides how the engine
+matches the value and encodes a probe. The engine's own keep their names (`URL`, `Cookie`, ...);
+a contributed source's are `owner/name`.
 
 **Codec.** `{ id, encode(value), decode(text) }`: a named, reversible encoding. It covers the
 decodings the engine detects (`plus`, `url3`, `entity`, `js`, `nfkc`, `css`, `percentU`, case

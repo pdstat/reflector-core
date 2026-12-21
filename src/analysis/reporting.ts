@@ -1,4 +1,5 @@
 import {
+  SOURCE,
   type AnalyzedReflectedParameter,
   type SeverityTier,
   type RedirectPosition,
@@ -1240,7 +1241,7 @@ function generateTestPayload(input: ReflectionInput): string | undefined {
 // A path redirect is proved by a segment that starts "/": the path then starts "//", and a
 // redirect that copies it along (an added trailing "/") is protocol-relative.
 function pathRedirectNote(param: AnalyzedReflectedParameter): string {
-  if (param.source !== "Path" || !param.redirectTest?.startsWith("/")) {
+  if (param.source !== SOURCE.Path || !param.redirectTest?.startsWith("/")) {
     return "";
   }
   return (
@@ -1442,7 +1443,7 @@ function reportHeading(param: AnalyzedReflectedParameter): string {
   const count = reflectionCount(param);
   const meta: string[] = [];
   if (param.source) {
-    meta.push(`**Source:** ${param.source === "BodyJsonRaw" ? "Body" : param.source}`);
+    meta.push(`**Source:** ${param.source === SOURCE.BodyJsonRaw ? SOURCE.Body : param.source}`);
   }
   const shownValue = valueMeta(param.value);
   if (shownValue) {
@@ -1613,7 +1614,7 @@ function exploitNotes(
   }
   out += rawQueryCacheNote(param, capabilities);
   if (param.gadget === "cache-poison-candidate" && !param.rawQueryCache) {
-    const from = param.source === "Cookie" ? "a cookie" : "a request header";
+    const from = param.source === SOURCE.Cookie ? "a cookie" : "a request header";
     out +=
       `> The response is cacheable and the value comes from ${from} not listed in \`Vary\`: ` +
       `if the cache key ignores it, one request serves the reflection to every visitor` +
@@ -1743,7 +1744,8 @@ function reportedChars(param: AnalyzedReflectedParameter): string[] {
 export function buildStructuredDataBlock(params: AnalyzedReflectedParameter[]): string {
   const data = params.map((reflected) => ({
     param: reflected.name,
-    source: reflected.source === "BodyJsonRaw" ? "Body" : (reflected.source ?? "URL"),
+    source:
+      reflected.source === SOURCE.BodyJsonRaw ? SOURCE.Body : (reflected.source ?? SOURCE.URL),
     context: reflected.context,
     severity: reflected.severity,
     confirmed: reflected.confirmed,

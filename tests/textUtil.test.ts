@@ -1,4 +1,4 @@
-import { codec, testEngine } from "#fakes/engine";
+import { codec, testEngine, formOf } from "#fakes/engine";
 import {
   randomValue,
   findMatches,
@@ -162,7 +162,7 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
   }
 
   test("a literal reflection keeps the value as the needle, with no decoder", () => {
-    const result = findBaselineMatches(page("hello"), "hello", "URL", testEngine.codecs);
+    const result = findBaselineMatches(page("hello"), "hello", formOf("URL"), testEngine.codecs);
     expect(result.matches).toHaveLength(1);
     expect(result.needle).toBe("hello");
     expect(result.decodedBy).toBeUndefined();
@@ -173,20 +173,25 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
     ["URL", "#1<3#%22C", '#1<3#"C'],
     ["Header", "a%2522b", 'a"b'],
   ] as const)("a %s value matched URL-decoded has the decoded needle", (source, value, echo) => {
-    const found = findBaselineMatches(page(echo), value, source, testEngine.codecs);
+    const found = findBaselineMatches(page(echo), value, formOf(source), testEngine.codecs);
     expect(found.matches).toHaveLength(1);
     expect(found.needle).toBe(echo);
   });
 
   test('"+" reflected as a space', () => {
-    const result = findBaselineMatches(page("two words"), "two+words", "URL", testEngine.codecs);
+    const result = findBaselineMatches(
+      page("two words"),
+      "two+words",
+      formOf("URL"),
+      testEngine.codecs,
+    );
     expect(result).toMatchObject({ needle: "two words", decodedBy: codec("plus") });
     expect(result.matches).toHaveLength(1);
   });
 
   test("a third URL decode", () => {
     expect(
-      findBaselineMatches(page("ab<cd"), "ab%25253Ccd", "URL", testEngine.codecs),
+      findBaselineMatches(page("ab<cd"), "ab%25253Ccd", formOf("URL"), testEngine.codecs),
     ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("url3"),
@@ -199,7 +204,9 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
     ["ab%26%23x3C%3Bcd", "hex"],
     ["ab%26%23x0003c%3Bcd", "padded hex"],
   ])("HTML entity %s (%s)", (value) => {
-    expect(findBaselineMatches(page("ab<cd"), value, "URL", testEngine.codecs)).toMatchObject({
+    expect(
+      findBaselineMatches(page("ab<cd"), value, formOf("URL"), testEngine.codecs),
+    ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("entity"),
     });
@@ -211,7 +218,9 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
     ["ab%5C74cd", "octal"],
     ["ab%5C074cd", "three-digit octal"],
   ])("JS escape %s (%s)", (value) => {
-    expect(findBaselineMatches(page("ab<cd"), value, "URL", testEngine.codecs)).toMatchObject({
+    expect(
+      findBaselineMatches(page("ab<cd"), value, formOf("URL"), testEngine.codecs),
+    ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("js"),
     });
@@ -219,7 +228,7 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
 
   test("CSS escape, tried after JS escapes", () => {
     expect(
-      findBaselineMatches(page("ab<cd"), "ab%5C3c%20cd", "URL", testEngine.codecs),
+      findBaselineMatches(page("ab<cd"), "ab%5C3c%20cd", formOf("URL"), testEngine.codecs),
     ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("css"),
@@ -228,7 +237,7 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
 
   test('NFKC: a fullwidth "<" reflected as "<"', () => {
     expect(
-      findBaselineMatches(page("ab<cd"), "ab%EF%BC%9Ccd", "URL", testEngine.codecs),
+      findBaselineMatches(page("ab<cd"), "ab%EF%BC%9Ccd", formOf("URL"), testEngine.codecs),
     ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("nfkc"),
@@ -239,7 +248,9 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
     ["ab%25u003Ccd", "sent as %25u"],
     ["ab%u003ccd", "sent raw, lower case"],
   ])("percent-u escape %s (%s)", (value) => {
-    expect(findBaselineMatches(page("ab<cd"), value, "URL", testEngine.codecs)).toMatchObject({
+    expect(
+      findBaselineMatches(page("ab<cd"), value, formOf("URL"), testEngine.codecs),
+    ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("percentU"),
     });
@@ -247,16 +258,16 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
 
   test("a %u with fewer than four hex digits is not decoded", () => {
     expect(
-      findBaselineMatches(page("ab<cd"), "ab%25u3Ccd", "URL", testEngine.codecs).matches,
+      findBaselineMatches(page("ab<cd"), "ab%25u3Ccd", formOf("URL"), testEngine.codecs).matches,
     ).toHaveLength(0);
   });
 
   test('a JSON leaf value is not URL-decoded and "+" stays a plus', () => {
     expect(
-      findBaselineMatches(page("a b c"), "a+b+c", "UrlJson", testEngine.codecs).matches,
+      findBaselineMatches(page("a b c"), "a+b+c", formOf("UrlJson"), testEngine.codecs).matches,
     ).toHaveLength(0);
     expect(
-      findBaselineMatches(page("ab<cd"), "ab&lt;cd", "BodyJson", testEngine.codecs),
+      findBaselineMatches(page("ab<cd"), "ab&lt;cd", formOf("BodyJson"), testEngine.codecs),
     ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("entity"),
@@ -265,19 +276,19 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
 
   test('a Cookie value is URL-decoded first, its "+" kept unless decoding it as a space matches', () => {
     expect(
-      findBaselineMatches(page("ab<cd"), "ab%26lt%3Bcd", "Cookie", testEngine.codecs),
+      findBaselineMatches(page("ab<cd"), "ab%26lt%3Bcd", formOf("Cookie"), testEngine.codecs),
     ).toMatchObject({
       needle: "ab<cd",
       decodedBy: codec("entity"),
     });
     expect(
-      findBaselineMatches(page("a+b<cd"), "a+b%26lt%3Bcd", "Cookie", testEngine.codecs),
+      findBaselineMatches(page("a+b<cd"), "a+b%26lt%3Bcd", formOf("Cookie"), testEngine.codecs),
     ).toMatchObject({
       needle: "a+b<cd",
       decodedBy: codec("entity"),
     });
     expect(
-      findBaselineMatches(page("two words"), "two+words", "Cookie", testEngine.codecs),
+      findBaselineMatches(page("two words"), "two+words", formOf("Cookie"), testEngine.codecs),
     ).toMatchObject({
       needle: "two words",
       decodedBy: codec("plus"),
@@ -285,17 +296,18 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
   });
 
   test('a Path value is stored decoded: searched as it is, "+" a plus', () => {
-    expect(findBaselineMatches(page("ab<cd"), "ab&lt;cd", "Path", testEngine.codecs)).toMatchObject(
-      {
-        needle: "ab<cd",
-        decodedBy: codec("entity"),
-      },
-    );
     expect(
-      findBaselineMatches(page("ab<cd"), "ab%26lt%3Bcd", "Path", testEngine.codecs).matches,
+      findBaselineMatches(page("ab<cd"), "ab&lt;cd", formOf("Path"), testEngine.codecs),
+    ).toMatchObject({
+      needle: "ab<cd",
+      decodedBy: codec("entity"),
+    });
+    expect(
+      findBaselineMatches(page("ab<cd"), "ab%26lt%3Bcd", formOf("Path"), testEngine.codecs).matches,
     ).toHaveLength(0);
     expect(
-      findBaselineMatches(page("two words"), "two+words", "Path", testEngine.codecs).matches,
+      findBaselineMatches(page("two words"), "two+words", formOf("Path"), testEngine.codecs)
+        .matches,
     ).toHaveLength(0);
   });
 
@@ -303,22 +315,23 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
     "a %s value is only matched literally and URL-decoded",
     (source) => {
       expect(
-        findBaselineMatches(page("two words"), "two+words", source, testEngine.codecs).matches,
+        findBaselineMatches(page("two words"), "two+words", formOf(source), testEngine.codecs)
+          .matches,
       ).toHaveLength(0);
       expect(
-        findBaselineMatches(page("ab<cd"), "ab&lt;cd", source, testEngine.codecs).matches,
+        findBaselineMatches(page("ab<cd"), "ab&lt;cd", formOf(source), testEngine.codecs).matches,
       ).toHaveLength(0);
     },
   );
 
   test("a decoded text shorter than 4 chars is not matched (chance)", () => {
     expect(
-      findBaselineMatches(page("a<b"), "a%26lt%3Bb", "URL", testEngine.codecs).matches,
+      findBaselineMatches(page("a<b"), "a%26lt%3Bb", formOf("URL"), testEngine.codecs).matches,
     ).toHaveLength(0);
   });
 
   test("a value with no escape syntax finds nothing when absent", () => {
-    expect(findBaselineMatches(page("other"), "hello", "URL", testEngine.codecs)).toEqual({
+    expect(findBaselineMatches(page("other"), "hello", formOf("URL"), testEngine.codecs)).toEqual({
       matches: [],
       needle: "hello",
     });
@@ -326,7 +339,7 @@ describe("findBaselineMatches (server-decoded values, gap plan E6)", () => {
 
   test("a malformed escape does not throw", () => {
     expect(
-      findBaselineMatches(page("x"), "100%+%E2%82", "URL", testEngine.codecs).matches,
+      findBaselineMatches(page("x"), "100%+%E2%82", formOf("URL"), testEngine.codecs).matches,
     ).toHaveLength(0);
   });
 });

@@ -1,6 +1,6 @@
 import type { Codec } from "#core/codec";
 import { createEngine } from "#core/engine";
-import { DEFAULT_EXTENSIONS, extensionProblems } from "#core/extensions";
+import { DEFAULT_EXTENSIONS, extensionProblems, type Extension } from "#core/extensions";
 import { standardHooks } from "#core/hooks";
 import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
 import { createEngineState } from "#core/state";
@@ -11,7 +11,7 @@ function codecWithId(codecId: string): Codec {
   return { kind: "codec", id: codecId, label: codecId, decode: ({ value }) => value };
 }
 
-function engineWith(extensions: readonly Codec[]) {
+function engineWith(extensions: readonly Extension[]) {
   return createEngine({
     options: DEFAULT_ENGINE_OPTIONS,
     transport: {

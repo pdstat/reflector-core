@@ -1,10 +1,10 @@
 import type { HttpRequest, ProbeSpec } from "#core/http";
-import type { EngineOptions, OptionsSdk } from "#core/options";
+import type { FoundParam, InputSource, InputSourceSdk, SourceContext } from "#core/inputSource";
+import type { OptionsSdk } from "#core/options";
 import { CODEC_IDS, type Codec, type CodecSdk } from "#core/codec";
 import type { ParamSource, RequestParameter } from "#core/types";
 import { buildEndpoint } from "#utils/http";
 import type { StateSdk } from "#core/state";
-import type { TestedParamStore } from "#stores/paramStore";
 import type { TrackedParam } from "#stores/trackedParam";
 import { unwrap } from "#utils/wrapped";
 
@@ -255,25 +255,6 @@ function childEntries(obj: unknown): Array<[string, unknown]> {
   return [];
 }
 
-interface EnumerationContext {
-  endpoint: string;
-  respCode: number;
-  store: TestedParamStore;
-  method: string;
-  isTracking: boolean;
-  params: RequestParameter[];
-  options: EngineOptions;
-  codecs: readonly Codec[];
-}
-
-interface BaseParam {
-  key: string;
-  value: string;
-  source: ParamSource;
-}
-
-type ParamExtras = Pick<RequestParameter, "parentKey" | "jsonPath" | "wrapping">;
-
 interface PairSources {
   plain: ParamSource;
   wrapped: "UrlB64" | "BodyB64";
@@ -281,59 +262,40 @@ interface PairSources {
   shouldTrimKey: boolean;
 }
 
-function addParam(ctx: EnumerationContext, base: BaseParam, extras: ParamExtras): void {
-  const candidate: TrackedParam = { ...base, method: ctx.method, code: ctx.respCode };
-  if (ctx.isTracking) {
-    if (!candidate.key || ctx.store.paramTested(ctx.endpoint, candidate)) {
-      return;
-    }
-    ctx.store.addParam(ctx.endpoint, candidate);
-  }
-  ctx.params.push({
-    key: base.key,
-    value: base.value,
-    source: base.source,
-    method: ctx.method,
-    code: ctx.respCode,
-    ...extras,
-  });
-}
-
-function addWrappedParams(
-  ctx: EnumerationContext,
+function wrappedParams(
   key: string,
   value: string,
   sources: PairSources,
-) {
-  for (const sub of extractWrappedValues(key, value, ctx.codecs)) {
-    addParam(
-      ctx,
-      { key: sub.key, value: sub.value, source: sources.wrapped },
-      {
-        parentKey: sub.parentKey,
-        wrapping: sub.wrapping,
-        ...(sub.jsonPath.length ? { jsonPath: sub.jsonPath } : {}),
-      },
-    );
-  }
+  codecs: readonly Codec[],
+): FoundParam[] {
+  return extractWrappedValues(key, value, codecs).map((sub) => ({
+    key: sub.key,
+    value: sub.value,
+    source: sources.wrapped,
+    parentKey: sub.parentKey,
+    wrapping: sub.wrapping,
+    ...(sub.jsonPath.length ? { jsonPath: sub.jsonPath } : {}),
+  }));
 }
 
-function addJsonParams(ctx: EnumerationContext, key: string, value: string, sources: PairSources) {
-  for (const sub of extractJsonStringValues(key, value)) {
-    addParam(
-      ctx,
-      { key: sub.key, value: sub.value, source: sources.json },
-      { parentKey: sub.parentKey, jsonPath: sub.jsonPath },
-    );
-  }
+function jsonParams(key: string, value: string, sources: PairSources): FoundParam[] {
+  return extractJsonStringValues(key, value).map((sub) => ({
+    key: sub.key,
+    value: sub.value,
+    source: sources.json,
+    parentKey: sub.parentKey,
+    jsonPath: sub.jsonPath,
+  }));
 }
 
 // Query strings and urlencoded bodies: each key=value pair, then its wrapped and JSON leaves.
-function addEncodedPairs(ctx: EnumerationContext, text: string, sources: PairSources): void {
+function encodedPairParams(
+  text: string,
+  sources: PairSources,
+  codecs: readonly Codec[],
+): FoundParam[] {
+  const found: FoundParam[] = [];
   for (const pair of text.split("&")) {
-    if (!pair) {
-      continue;
-    }
     const eqIndex = pair.indexOf("=");
     if (eqIndex === -1) {
       continue;
@@ -341,61 +303,54 @@ function addEncodedPairs(ctx: EnumerationContext, text: string, sources: PairSou
     const rawKey = pair.slice(0, eqIndex);
     const key = sources.shouldTrimKey ? rawKey.trim() : rawKey;
     const value = pair.slice(eqIndex + 1);
-    addParam(ctx, { key, value, source: sources.plain }, {});
-    addWrappedParams(ctx, key, value, sources);
-    addJsonParams(ctx, key, value, sources);
+    found.push({ key, value, source: sources.plain });
+    found.push(...wrappedParams(key, value, sources, codecs));
+    found.push(...jsonParams(key, value, sources));
   }
+  return found;
 }
 
-function addQueryParams(ctx: EnumerationContext, spec: ProbeSpec): void {
+/** The query's pairs, and the wrapped and JSON values inside them. */
+export function queryParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
   const rawQuery = spec.getQuery();
-  if (rawQuery) {
-    addEncodedPairs(ctx, rawQuery, {
-      plain: "URL",
-      wrapped: "UrlB64",
-      json: "UrlJson",
-      shouldTrimKey: false,
-    });
+  if (!rawQuery) {
+    return [];
   }
+  const sources: PairSources = {
+    plain: "URL",
+    wrapped: "UrlB64",
+    json: "UrlJson",
+    shouldTrimKey: false,
+  };
+  return encodedPairParams(rawQuery, sources, ctx.codecs);
 }
 
-function addCookieParams(ctx: EnumerationContext, spec: ProbeSpec): void {
+/** The request's cookies. */
+export function cookieParams(spec: ProbeSpec): FoundParam[] {
   const cookiesHeader = spec.getHeader("Cookie")?.join("; ") ?? "";
-  if (!cookiesHeader) {
-    return;
-  }
-  for (const cookie of cookiesHeader.split(";")) {
+  const found: FoundParam[] = [];
+  for (const cookie of cookiesHeader ? cookiesHeader.split(";") : []) {
     const eqIndex = cookie.indexOf("=");
-    if (eqIndex === -1) {
-      continue;
+    if (eqIndex !== -1) {
+      const key = cookie.slice(0, eqIndex).trim();
+      found.push({ key, value: cookie.slice(eqIndex + 1).trim(), source: "Cookie" });
     }
-    const key = cookie.slice(0, eqIndex).trim();
-    const value = cookie.slice(eqIndex + 1).trim();
-    addParam(ctx, { key, value, source: "Cookie" }, {});
   }
+  return found;
 }
 
 // A raw application/json body: its string leaves, for JSON APIs that reflect body values.
-function addRawJsonBodyParams(ctx: EnumerationContext, text: string): void {
-  if (!startsLikeJson(text)) {
-    return;
+function rawJsonBodyParams(text: string): FoundParam[] {
+  const parsed = jsonObjectOf(text);
+  if (!parsed) {
+    return [];
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = undefined;
-  }
-  if (!parsed || typeof parsed !== "object") {
-    return;
-  }
-  for (const leaf of collectJsonStringLeaves(parsed)) {
-    addParam(
-      ctx,
-      { key: `body.${leaf.display}`, value: leaf.value, source: "BodyJsonRaw" },
-      { jsonPath: leaf.jsonPath },
-    );
-  }
+  return collectJsonStringLeaves(parsed).map((leaf) => ({
+    key: `body.${leaf.display}`,
+    value: leaf.value,
+    source: "BodyJsonRaw",
+    jsonPath: leaf.jsonPath,
+  }));
 }
 
 function firstHeaderValue(spec: ProbeSpec, name: string): string {
@@ -406,127 +361,155 @@ const POST_METHOD = "POST";
 const JSON_CONTENT_TYPE = "application/json";
 const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
 
-function addBodyParams(ctx: EnumerationContext, spec: ProbeSpec): void {
+/** A POST body's JSON leaves or form pairs, with the wrapped and JSON values in a pair. */
+export function bodyParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
   const bodyObj = ctx.method === POST_METHOD ? spec.getBody() : undefined;
   if (!bodyObj) {
-    return;
+    return [];
   }
   const contentType = firstHeaderValue(spec, "Content-Type");
+  const found: FoundParam[] = [];
   if (contentType.includes(JSON_CONTENT_TYPE)) {
-    addRawJsonBodyParams(ctx, bodyObj.toText());
+    found.push(...rawJsonBodyParams(bodyObj.toText()));
   }
   if (contentType.includes(FORM_CONTENT_TYPE)) {
-    addEncodedPairs(ctx, bodyObj.toText(), {
+    const sources: PairSources = {
       plain: "Body",
       wrapped: "BodyB64",
       json: "BodyJson",
       shouldTrimKey: true,
-    });
+    };
+    found.push(...encodedPairParams(bodyObj.toText(), sources, ctx.codecs));
   }
+  return found;
 }
 
-interface HeaderScan {
-  ctx: EnumerationContext;
-  spec: ProbeSpec;
-  seenHeaders: Set<string>;
+function isHeaderSkipped(lower: string): boolean {
+  return SKIP_REQUEST_HEADERS.has(lower) || lower.startsWith(FETCH_METADATA_PREFIX);
 }
 
-function addHeaderParam(scan: HeaderScan, name: string): void {
-  const lower = name.toLowerCase();
-  if (scan.seenHeaders.has(lower)) {
-    return;
-  }
-  const vals = scan.spec.getHeader(name);
-  const value = vals?.[0];
-  if (!value || value.length < MIN_HEADER_VALUE_LEN) {
-    return;
-  }
-  scan.seenHeaders.add(lower);
-  addParam(scan.ctx, { key: `header:${name}`, value, source: "Header" }, {});
-}
-
-// Request headers reflected in the response body: the usual suspects, then any custom ones.
-function addHeaderParams(ctx: EnumerationContext, spec: ProbeSpec): void {
+/** Request headers reflected in the response body: the usual suspects, then any custom ones. */
+export function headerParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
   if (!ctx.options.checkRequestHeaderReflections) {
-    return;
+    return [];
   }
-  const scan: HeaderScan = { ctx, spec, seenHeaders: new Set<string>() };
-  for (const name of CHECKED_REQUEST_HEADERS) {
-    addHeaderParam(scan, name);
-  }
-  const allHeaders = spec.getHeaders();
-  for (const name of Object.keys(allHeaders)) {
+  const names = [
+    ...CHECKED_REQUEST_HEADERS,
+    ...Object.keys(spec.getHeaders()).filter((name) => !isHeaderSkipped(name.toLowerCase())),
+  ];
+  const seenHeaders = new Set<string>();
+  const found: FoundParam[] = [];
+  for (const name of names) {
     const lower = name.toLowerCase();
-    if (SKIP_REQUEST_HEADERS.has(lower)) {
+    const value = spec.getHeader(name)?.[0];
+    if (seenHeaders.has(lower) || !value || value.length < MIN_HEADER_VALUE_LEN) {
       continue;
     }
-    if (lower.startsWith(FETCH_METADATA_PREFIX)) {
-      continue;
-    }
-    addHeaderParam(scan, name);
+    seenHeaders.add(lower);
+    found.push({ key: `header:${name}`, value, source: "Header" });
   }
+  return found;
 }
 
-function addPathParams(ctx: EnumerationContext, spec: ProbeSpec): void {
+function isSegmentSkipped(seg: string): boolean {
+  return (
+    seg.length < MIN_PATH_SEGMENT_LEN ||
+    COMMON_PATH_SEGMENTS.has(seg.toLowerCase()) ||
+    /^\d+$/.test(seg)
+  );
+}
+
+/** The path's segments, but for short, numeric and structural ones. */
+export function pathParams(spec: ProbeSpec, ctx: SourceContext): FoundParam[] {
   if (!ctx.options.checkPathSegmentReflections) {
-    return;
+    return [];
   }
-  const path = spec.getPath();
-  const segments = path.split("/").filter(Boolean);
+  const segments = spec.getPath().split("/").filter(Boolean);
+  const found: FoundParam[] = [];
   for (const [index, segment] of segments.entries()) {
     const seg = decodeURIComponent(segment);
-    if (seg.length < MIN_PATH_SEGMENT_LEN) {
-      continue;
+    if (!isSegmentSkipped(seg)) {
+      found.push({ key: `path:${String(index)}:${seg}`, value: seg, source: "Path" });
     }
-    if (COMMON_PATH_SEGMENTS.has(seg.toLowerCase())) {
-      continue;
-    }
-    if (/^\d+$/.test(seg)) {
-      continue;
-    }
-    addParam(ctx, { key: `path:${String(index)}:${seg}`, value: seg, source: "Path" }, {});
   }
+  return found;
 }
 
-function logNoParams(sdk: OptionsSdk): void {
-  sdk.hooks.log("[Reflector++] No (new) parameters found");
+interface Enumeration {
+  spec: ProbeSpec;
+  sdk: OptionsSdk & StateSdk & CodecSdk & InputSourceSdk;
+  endpoint: string;
+  method: string;
+  code: number;
+  isTracking: boolean;
 }
 
-function createContext(
-  spec: ProbeSpec,
-  responseCode: number | undefined,
-  isTracking: boolean,
-  sdk: OptionsSdk & StateSdk & CodecSdk,
-): EnumerationContext {
-  return {
-    options: sdk.options,
-    codecs: sdk.codecs,
-    endpoint: buildEndpoint(spec),
-    respCode: typeof responseCode === "number" ? responseCode : 0,
-    store: sdk.state.bodyParams,
-    method: spec.getMethod() || "GET",
-    isTracking,
-    params: [],
+// One source's params, with the method, status and the form its source declares. A param of
+// a source it did not declare is dropped, and a source that throws gives none.
+function paramsOf(run: Enumeration, inputSource: InputSource): RequestParameter[] {
+  const { sdk, method, code } = run;
+  let found: FoundParam[];
+  try {
+    found = inputSource.enumerate(run.spec, { options: sdk.options, codecs: sdk.codecs, method });
+  } catch (error) {
+    sdk.hooks.log(`[Reflector++] Input source "${inputSource.id}" failed: ${String(error)}`);
+    return [];
+  }
+  const params: RequestParameter[] = [];
+  for (const param of found) {
+    const form = inputSource.sources[param.source];
+    if (form === undefined) {
+      sdk.hooks.log(
+        `[Reflector++] Input source "${inputSource.id}" gave an undeclared source "${param.source}"`,
+      );
+      continue;
+    }
+    params.push({ ...param, method, code, form });
+  }
+  return params;
+}
+
+// Records `param` as tested at the endpoint: false when it is unnamed or already was.
+function isNewlyTracked(run: Enumeration, param: RequestParameter): boolean {
+  const store = run.sdk.state.bodyParams;
+  const tracked: TrackedParam = {
+    key: param.key,
+    value: param.value,
+    source: param.source,
+    method: param.method,
+    code: param.code,
   };
+  if (!param.key || store.paramTested(run.endpoint, tracked)) {
+    return false;
+  }
+  store.addParam(run.endpoint, tracked);
+  return true;
 }
 
-// Unified parameter enumeration (URL query, Cookie, body, request headers, path segments)
-// Set track=false to avoid paramStore mutations (e.g., header-only scans)
+/**
+ * The request's params, from each input source in order. With `shouldTrack` (not for a
+ * header-only scan), params already tested at the endpoint are skipped and the rest recorded.
+ */
 export function enumerateRequestParameters(
   requestOrSpec: HttpRequest | ProbeSpec,
-  sdk: OptionsSdk & StateSdk & CodecSdk,
+  sdk: OptionsSdk & StateSdk & CodecSdk & InputSourceSdk,
   responseCode?: number,
   shouldTrack: boolean = true,
 ): RequestParameter[] {
   const spec = "toSpec" in requestOrSpec ? requestOrSpec.toSpec() : requestOrSpec;
-  const ctx = createContext(spec, responseCode, shouldTrack, sdk);
-  addQueryParams(ctx, spec);
-  addCookieParams(ctx, spec);
-  addBodyParams(ctx, spec);
-  addHeaderParams(ctx, spec);
-  addPathParams(ctx, spec);
-  if (ctx.params.length === 0) {
-    logNoParams(sdk);
+  const run: Enumeration = {
+    spec,
+    sdk,
+    endpoint: buildEndpoint(spec),
+    method: spec.getMethod() || "GET",
+    code: typeof responseCode === "number" ? responseCode : 0,
+    isTracking: shouldTrack,
+  };
+  const params = sdk.inputSources
+    .flatMap((inputSource) => paramsOf(run, inputSource))
+    .filter((param) => !run.isTracking || isNewlyTracked(run, param));
+  if (params.length === 0) {
+    sdk.hooks.log("[Reflector++] No (new) parameters found");
   }
-  return ctx.params;
+  return params;
 }

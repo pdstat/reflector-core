@@ -5,7 +5,7 @@ import {
 } from "#analysis/bodyReflection/probes";
 import type { RequestParameter } from "#core/types";
 import { ScanAbortedError, isScanAborted } from "#core/scan";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { Exchange, ProbeSpec } from "#core/http";
 import type { ScanSdk } from "#core/scan";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk, fakeSpec } from "#fakes/caido";
@@ -23,7 +23,7 @@ function failingSdk(failure: Error): ScanSdk {
 }
 
 function pageParam(): RequestParameter {
-  return { key: "page", value: "1", source: "URL", method: "GET", code: 200 };
+  return { key: "page", value: "1", source: "URL", form: formOf("URL"), method: "GET", code: 200 };
 }
 
 function ambiguousInput(host: string): Exchange {

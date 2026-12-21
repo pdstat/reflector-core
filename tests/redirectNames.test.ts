@@ -1,5 +1,5 @@
 import { standardHooks } from "#core/hooks";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import { checkHeaderReflections } from "#analysis/headerReflection";
 import { redirectNameParams } from "#analysis/redirectNames";
 import { mutateParamValue } from "#utils/query";
@@ -101,7 +101,7 @@ describe("a redirect target taken from a pair name", () => {
 });
 
 describe("mutateParamValue on a pair name", () => {
-  const log = { hooks: standardHooks(vi.fn()) };
+  const log = { hooks: standardHooks(vi.fn()), inputSources: testEngine.inputSources };
   function param(name: string) {
     return {
       key: "(param name)",
@@ -109,6 +109,7 @@ describe("mutateParamValue on a pair name", () => {
       source: "ParamName" as const,
       method: "GET",
       code: 302,
+      form: formOf("ParamName"),
       parentKey: name,
     };
   }

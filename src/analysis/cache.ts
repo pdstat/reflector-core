@@ -1,5 +1,5 @@
 import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
-import type { AnalyzedReflectedParameter, RequestParameter } from "#core/types";
+import { SOURCE, type AnalyzedReflectedParameter, type RequestParameter } from "#core/types";
 import type { EngineOptions } from "#core/options";
 import { isScanAborted, type ScanSdk, whenAborted } from "#core/scan";
 import { buildEndpoint } from "#utils/http";
@@ -133,10 +133,10 @@ function onlyCacheInert(reflection: AnalyzedReflectedParameter): boolean {
 
 // The request header (or "cookie") a reflection's value comes from.
 function inputHeader(reflection: AnalyzedReflectedParameter): string | undefined {
-  if (reflection.source === "Cookie") {
+  if (reflection.source === SOURCE.Cookie) {
     return "cookie";
   }
-  if (reflection.source === "Header") {
+  if (reflection.source === SOURCE.Header) {
     return reflection.name.replace(/^header:/i, "").toLowerCase();
   }
   return undefined;
@@ -232,7 +232,13 @@ async function discover(
   const spec = request.toSpec();
   const buster = randomValue(sdk.hooks);
   addPair(spec, buster, randomValue(sdk.hooks));
-  const base = { method: GET, code: 0, cacheBuster: buster, source: "Header" as const };
+  const base = {
+    method: GET,
+    code: 0,
+    cacheBuster: buster,
+    source: "Header" as const,
+    form: "verbatim" as const,
+  };
   const params: RequestParameter[] = headers.map((header) => {
     const marker = randomValue(sdk.hooks);
     spec.setHeader(header.name, header.prefix + marker);

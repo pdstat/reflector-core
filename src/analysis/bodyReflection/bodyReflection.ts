@@ -1,7 +1,13 @@
 import type { HttpRequest, Exchange } from "#core/http";
 import { CODEC_IDS } from "#core/codec";
+import type { ValueForm } from "#core/inputSource";
 import type { EngineHooks, HookSdk } from "#core/hooks";
-import type { AnalyzedReflectedParameter, RequestParameter, UrlSink } from "#core/types";
+import {
+  SOURCE,
+  type AnalyzedReflectedParameter,
+  type RequestParameter,
+  type UrlSink,
+} from "#core/types";
 import { type ScanSdk, whenAborted, isAborted } from "#core/scan";
 import { findBaselineMatches, type BaselineMatch } from "#utils/text";
 import {
@@ -291,7 +297,7 @@ async function checkParameter(
   // Params start together: without a turn each, every param's baseline search (several
   // scans of the body when there is no literal echo) runs in one block.
   await sdk.hooks.yieldToHost();
-  const baseline = findBaselineMatches(bodyText, param.value, param.source, sdk.codecs, sdk);
+  const baseline = findBaselineMatches(bodyText, param.value, param.form, sdk.codecs, sdk);
   if (baseline.matches.length === 0) {
     // An encoded echo matters where the browser decodes it (HTML); in a script or JSON
     // response it is only the value passed along, usually in another URL.
@@ -392,7 +398,7 @@ async function probeReflection(
   scan.sdk.hooks.log(
     `[Reflector++] Found ${String(baseline.matches.length)} baseline reflection(s) for "${param.key}"`,
   );
-  const analysis = await analyseBaseline(scan, baseline, param.source === "Header");
+  const analysis = await analyseBaseline(scan, baseline, param.source === SOURCE.Header);
   // Reflected without confirming for several values in these same contexts already:
   // a rotating value (token, nonce) that is safely encoded. Not worth re-probing.
   if (scan.sdk.state.bodyParams.capped(scan.endpoint, param, analysis.reflectedIn)) {
@@ -477,7 +483,7 @@ async function pathCountProbe(
   baseline: BaselineMatch,
   isEchoed: boolean,
 ): Promise<{ result: CountProbe; isFalse: boolean }> {
-  if (param.source !== "Path" || !isEchoed) {
+  if (param.source !== SOURCE.Path || !isEchoed) {
     return { result: undefined, isFalse: false };
   }
   const { sdk, baselineCode } = scan;
@@ -643,7 +649,7 @@ function probeDetails(run: ProbeRun): Partial<ReflectedParameter> {
 // replaces their number, since the baseline value can also occur where the param never reaches.
 async function markerCountOf(outcome: ProbeOutcome): Promise<number | undefined> {
   const { scan, pathCount } = outcome;
-  const isPath = outcome.param.source === "Path";
+  const isPath = outcome.param.source === SOURCE.Path;
   if (isPath && pathCount) {
     return pathCount.matches.length;
   }
@@ -722,28 +728,20 @@ function unconfirmedFinding(outcome: ProbeOutcome, graded: Graded): ReflectedPar
   };
 }
 
-// Sources where a value can be kept in front of the probe: the added name or raw query has no
+// Sources where no value can be kept in front of the probe: the added name or raw query has no
 // value of its own, and a request header already carries its prefix when it needs one.
-const PREFIXABLE = new Set([
-  "URL",
-  "Body",
-  "Cookie",
-  "Path",
-  "UrlJson",
-  "BodyJson",
-  "BodyJsonRaw",
-  "UrlB64",
-  "BodyB64",
-]);
+const UNPREFIXABLE: ReadonlySet<string> = new Set(["Header", "ParamName", "RawUrl"]);
+const PLUS_FORM: ValueForm = "plus";
+const PERCENT_FORM: ValueForm = "percent";
 
 // The value as text: a query, form, cookie or path value is held as sent, percent-encoded, and
 // a probe's prefix is encoded again as its source needs.
 function valueText(param: RequestParameter): string {
   const value = param.value ?? "";
-  if (param.source === "URL" || param.source === "Body") {
+  if (param.form === PLUS_FORM) {
     return safeDecodeURIComponent(value.replace(/\+/g, " "));
   }
-  const isEncoded = param.source === "Cookie" || param.source === "Path";
+  const isEncoded = param.form === PERCENT_FORM || param.source === SOURCE.Path;
   return isEncoded ? safeDecodeURIComponent(value) : value;
 }
 
@@ -762,7 +760,7 @@ async function probeOrRetry(
   const probes = await runProbes(sdk, request, param, contextInfo, bestContext);
   const shouldRetry =
     roundWantsRetry(scan, probes, baselineCount) &&
-    PREFIXABLE.has(param.source) &&
+    !UNPREFIXABLE.has(param.source) &&
     !param.valuePrefix &&
     !isAborted(sdk.scan);
   if (!shouldRetry) {

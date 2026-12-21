@@ -4,7 +4,7 @@ import type { RequestParameter } from "#core/types";
 import type { ScanSdk } from "#core/scan";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk } from "#fakes/caido";
 import { confirmHeaderReflection } from "#analysis/headerReflection";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 
 // A header probe is encoded once, as its source needs. A path segment or request header
 // that the server reflects decoded shows its chars; encoding them twice hid every one.
@@ -57,6 +57,7 @@ describe("what a header probe sends", () => {
       key: "next",
       value: "%2Fhome%3Fa%3D1%26b%3D2",
       source: "URL",
+      form: formOf("URL"),
       method: "GET",
       code: 302,
     };
@@ -80,6 +81,7 @@ describe("what a header probe sends", () => {
       key: "header:Referer",
       value: "https://ref.example/",
       source: "Header",
+      form: formOf("Header"),
       method: "GET",
       code: 302,
     };

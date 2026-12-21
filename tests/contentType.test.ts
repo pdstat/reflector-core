@@ -2,7 +2,7 @@ import { applyBodyContext, contentTypePosition } from "#analysis/contentType";
 import { checkHeaderReflections } from "#analysis/headerReflection";
 import { gadgetFor } from "#analysis/gadgets";
 import { generateReport } from "#analysis/reporting";
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { RequestParameter } from "#core/types";
 import { fakeExchange, fakeRequest, fakeResponse, fakeScanSdk } from "#fakes/caido";
 
@@ -145,6 +145,7 @@ describe("applyBodyContext", () => {
       key,
       value,
       source: "URL",
+      form: formOf("URL"),
       method: "GET",
       code: 200,
     };

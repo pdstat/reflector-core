@@ -1,5 +1,5 @@
 import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
-import type { AnalyzedReflectedParameter, RequestParameter } from "#core/types";
+import { SOURCE, type AnalyzedReflectedParameter, type RequestParameter } from "#core/types";
 import { isScanAborted, type ScanSdk, whenAborted } from "#core/scan";
 import { buildEndpoint } from "#utils/http";
 import { addPair } from "#utils/query";
@@ -44,10 +44,10 @@ function discoveredParams(
   };
   const params: RequestParameter[] = [];
   if (found.paramName) {
-    params.push({ ...base, key: PARAM_NAME_KEY, value: name, source: "ParamName" });
+    params.push({ ...base, key: PARAM_NAME_KEY, value: name, source: "ParamName", form: "plus" });
   }
   if (found.rawQuery) {
-    params.push({ ...base, key: RAW_QUERY_KEY, value, source: "RawUrl" });
+    params.push({ ...base, key: RAW_QUERY_KEY, value, source: "RawUrl", form: "verbatim" });
   }
   return params;
 }
@@ -85,6 +85,7 @@ function cachedQueryEcho(
     key: RAW_QUERY_KEY,
     value: first.slice(separator + 1),
     source: "RawUrl",
+    form: "verbatim",
   };
 }
 
@@ -108,9 +109,9 @@ function evidenceOf(found: Discovery, param: AnalyzedReflectedParameter): string
     const value = param.value ?? "";
     return `added ${pair}, served the copy stored for the original query: ${excerptAt(body, body.indexOf(value), value.length)}`;
   }
-  const needle = param.source === "RawUrl" ? pair : found.name;
+  const needle = param.source === SOURCE.RawUrl ? pair : found.name;
   const location =
-    param.source === "RawUrl"
+    param.source === SOURCE.RawUrl
       ? body.indexOf(pair)
       : body.split(pair).join(" ".repeat(pair.length)).indexOf(needle);
   return `added ${pair}: ${excerptAt(body, location, needle.length)}`;
@@ -219,7 +220,7 @@ async function withRawQueryCache(
   found: Discovery,
   param: AnalyzedReflectedParameter,
 ): Promise<AnalyzedReflectedParameter> {
-  if (param.source !== "RawUrl") {
+  if (param.source !== SOURCE.RawUrl) {
     return param;
   }
   const site = {

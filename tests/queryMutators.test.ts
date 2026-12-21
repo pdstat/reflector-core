@@ -1,3 +1,4 @@
+import { testEngine, formOf } from "#fakes/engine";
 import { standardHooks } from "#core/hooks";
 import { mutateParamValue } from "#utils/query";
 import type { ParamSource, RequestParameter } from "#core/types";
@@ -26,12 +27,23 @@ function fakeSpec(init: SpecInit) {
 }
 
 function param(source: ParamSource, extra: Partial<RequestParameter> = {}): RequestParameter {
-  return { key: "data", value: "1", source, method: "GET", code: 200, ...extra };
+  return {
+    key: "data",
+    value: "1",
+    source,
+    form: formOf(source),
+    method: "GET",
+    code: 200,
+    ...extra,
+  };
 }
 
 function mutate(spec: ProbeSpec, target: RequestParameter, value = "NEW") {
   const log = vi.fn<(msg: string) => void>();
-  mutateParamValue(spec, target, value, { hooks: standardHooks(log) });
+  mutateParamValue(spec, target, value, {
+    hooks: standardHooks(log),
+    inputSources: testEngine.inputSources,
+  });
   return log;
 }
 
@@ -183,9 +195,17 @@ describe("mutateParamValue per source", () => {
     });
   });
 
-  test("a source with no mutator is left alone without an error", () => {
+  test("a source no input source declares is left alone without an error", () => {
     const spec = fakeSpec({ query: "data=1" });
-    const log = mutate(spec, param("Unknown" as ParamSource));
+    const undeclared: RequestParameter = {
+      key: "data",
+      value: "1",
+      source: "acme/unknown",
+      form: "verbatim",
+      method: "GET",
+      code: 200,
+    };
+    const log = mutate(spec, undeclared);
     expect(spec.setQuery).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
   });

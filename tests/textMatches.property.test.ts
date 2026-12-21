@@ -1,4 +1,4 @@
-import { testEngine } from "#fakes/engine";
+import { testEngine, formOf } from "#fakes/engine";
 import type { ParamSource } from "#core/types";
 import {
   decodeCssEscapes,
@@ -91,7 +91,7 @@ const valueAndText = paramValue.chain((value) => {
 test.prop([valueAndText, fc.constantFrom(...SOURCES)])(
   "every match is the value or a transform of it, in order, without overlap",
   ([value, text], source) => {
-    const { matches, needle } = findBaselineMatches(text, value, source, testEngine.codecs);
+    const { matches, needle } = findBaselineMatches(text, value, formOf(source), testEngine.codecs);
     if (matches.length > 0) {
       expect(transformsOf(value)).toContain(needle);
     }
@@ -108,7 +108,7 @@ test.prop([valueAndText, fc.constantFrom(...SOURCES)])(
   "a literal echo is found at every non-overlapping occurrence",
   ([value, text], source) => {
     fc.pre(text.includes(value));
-    const { matches, needle } = findBaselineMatches(text, value, source, testEngine.codecs);
+    const { matches, needle } = findBaselineMatches(text, value, formOf(source), testEngine.codecs);
     expect(needle).toBe(value);
     expect(matches).toHaveLength(text.split(value).length - 1);
   },

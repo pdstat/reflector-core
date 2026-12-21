@@ -1,6 +1,7 @@
 import type { ProbeSpec } from "#core/http";
 import type { EngineHooks, HookSdk } from "#core/hooks";
-import type { ParamSource, RequestParameter } from "#core/types";
+import { sourceDeclaring, type InputSourceSdk, type ValueForm } from "#core/inputSource";
+import { SOURCE, type RequestParameter } from "#core/types";
 import { randomValue } from "#utils/text";
 
 // What a browser leaves raw in a query string. A reflection of the raw query carries only
@@ -117,29 +118,17 @@ function rewriteBodyPair(
   }
 }
 
-// Header values are transmitted verbatim (not URL-decoded server-side), and Path
-// segments are encoded exactly once by mutateParamValue. Pre-encoding the probe char
-// here would leave it percent-encoded in the reflection (Header) or double-encoded
-// (Path), so the dangerous char never reflects raw and severity is under-reported.
-// URL/Body/Cookie are decoded once in transit, so they still need encoding here.
+// A wire value is URL-decoded in transit, so its probe is URL-encoded; a decoded value is
+// encoded by its source and a verbatim one sent as it is, else the char never reflects raw.
+// A raw query is encoded as a browser would.
+const URL_ENCODED_FORMS: ReadonlySet<ValueForm> = new Set(["plus", "percent"]);
+
+/** `raw` encoded as `param`'s form needs, for a probe value given to its input source. */
 export function encodeForSource(param: RequestParameter, raw: string): string {
-  if (param.source === "RawUrl") {
+  if (param.source === SOURCE.RawUrl) {
     return encodeAsBrowserQuery(raw);
   }
-  return isExemptFromUriEncoding(param.source) ? raw : encodeURIComponent(raw);
-}
-
-// A wrapped value is base64-encoded whole, after the probe is placed in it.
-function isExemptFromUriEncoding(source: ParamSource): boolean {
-  return (
-    source === "UrlB64" ||
-    source === "BodyB64" ||
-    source === "BodyJson" ||
-    source === "BodyJsonRaw" ||
-    source === "UrlJson" ||
-    source === "Header" ||
-    source === "Path"
-  );
+  return URL_ENCODED_FORMS.has(param.form) ? encodeURIComponent(raw) : raw;
 }
 
 function isObject(value: unknown): value is object {
@@ -210,7 +199,7 @@ export function setPathSegment(
   requestSpec.setPath(segments.join("/"));
 }
 
-type Mutator = (
+export type Mutator = (
   spec: ProbeSpec,
   param: RequestParameter,
   value: string,
@@ -232,7 +221,7 @@ function mutateRawUrl(spec: ProbeSpec, param: RequestParameter, value: string): 
   }
 }
 
-function mutateWrapped(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateWrapped(spec: ProbeSpec, param: RequestParameter, value: string): void {
   const key = param.parentKey;
   if (!key) {
     return;
@@ -241,7 +230,7 @@ function mutateWrapped(spec: ProbeSpec, param: RequestParameter, value: string):
     spec,
     key,
     (raw = "") => `${key}=${rewrappedValue(raw, param, value) ?? raw}`,
-    param.source === "BodyB64",
+    param.source === SOURCE.BodyB64,
   );
 }
 
@@ -261,7 +250,7 @@ function rewriteCookie(raw: string, name: string, value: string): string | undef
   return parts.map((part) => (isCookieNamed(part, name) ? `${name}=${value}` : part)).join("; ");
 }
 
-function mutateCookie(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateCookie(spec: ProbeSpec, param: RequestParameter, value: string): void {
   const raw = spec.getHeader("Cookie")?.join("; ") ?? "";
   if (!raw) {
     return;
@@ -275,7 +264,7 @@ function mutateCookie(spec: ProbeSpec, param: RequestParameter, value: string): 
 // Only the probed pair changes: every other byte of the query or form is sent as it was
 // (a decoded %26 or %20 elsewhere splits a pair or breaks the request). Each pair of a
 // repeated name gets the probe, as a server may read the first or the last.
-function mutateQuery(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateQuery(spec: ProbeSpec, param: RequestParameter, value: string): void {
   const query = rewriteIn(spec.getQuery(), param.key, () => `${param.key}=${value}`, true);
   if (query !== undefined) {
     spec.setQuery(query);
@@ -340,7 +329,7 @@ function rewriteJsonPair(
   return undefined;
 }
 
-function mutateUrlJson(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateUrlJson(spec: ProbeSpec, param: RequestParameter, value: string): void {
   if (!param.parentKey || !param.jsonPath?.length) {
     return;
   }
@@ -350,7 +339,7 @@ function mutateUrlJson(spec: ProbeSpec, param: RequestParameter, value: string):
   }
 }
 
-function mutateBodyJson(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateBodyJson(spec: ProbeSpec, param: RequestParameter, value: string): void {
   if (!param.parentKey || !param.jsonPath?.length) {
     return;
   }
@@ -364,7 +353,7 @@ function mutateBodyJson(spec: ProbeSpec, param: RequestParameter, value: string)
   }
 }
 
-function mutateBodyJsonRaw(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateBodyJsonRaw(spec: ProbeSpec, param: RequestParameter, value: string): void {
   if (!param.jsonPath?.length) {
     return;
   }
@@ -381,7 +370,7 @@ function mutateBodyJsonRaw(spec: ProbeSpec, param: RequestParameter, value: stri
   }
 }
 
-function mutateBody(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutateBody(spec: ProbeSpec, param: RequestParameter, value: string): void {
   if (!spec.getBody()) {
     return;
   }
@@ -395,7 +384,7 @@ function mutateBody(spec: ProbeSpec, param: RequestParameter, value: string): vo
   }
 }
 
-function mutateHeader(
+export function mutateHeader(
   spec: ProbeSpec,
   param: RequestParameter,
   value: string,
@@ -408,41 +397,37 @@ function mutateHeader(
   }
 }
 
-function mutatePath(spec: ProbeSpec, param: RequestParameter, value: string): void {
+export function mutatePath(spec: ProbeSpec, param: RequestParameter, value: string): void {
   setPathSegment(spec, param, encodeURIComponent(value));
 }
 
-function mutatorFor(source: ParamSource): Mutator | undefined {
-  const mutators = new Map<ParamSource, Mutator>([
-    ["ParamName", mutateParamName],
-    ["RawUrl", mutateRawUrl],
-    ["UrlB64", mutateWrapped],
-    ["BodyB64", mutateWrapped],
-    ["Cookie", mutateCookie],
-    ["URL", mutateQuery],
-    ["UrlJson", mutateUrlJson],
-    ["BodyJson", mutateBodyJson],
-    ["BodyJsonRaw", mutateBodyJsonRaw],
-    ["Body", mutateBody],
-    ["Header", mutateHeader],
-    ["Path", mutatePath],
-  ]);
-  return mutators.get(source);
+// The params the engine's checks add, which no input source enumerates.
+const CHECK_MUTATORS = new Map<string, Mutator>([
+  ["ParamName", mutateParamName],
+  ["RawUrl", mutateRawUrl],
+]);
+
+function mutatorFor(sdk: InputSourceSdk, source: string): Mutator | undefined {
+  const inputSource = sourceDeclaring(sdk.inputSources, source);
+  return inputSource ? inputSource.inject.bind(inputSource) : CHECK_MUTATORS.get(source);
 }
 
-// Mutate a specific parameter value in a RequestSpec (URL query, JSON body, or form body)
+/**
+ * Puts `newValue`, encoded for the param's form (encodeForSource), in place of the param's
+ * value in `requestSpec`, through the input source that declares the param's source.
+ */
 export function mutateParamValue(
   requestSpec: ProbeSpec,
   param: RequestParameter,
   newValue: string,
-  sdk: HookSdk,
+  sdk: HookSdk & InputSourceSdk,
 ): void {
   // A server that takes only values of its own shape gets the probe after that value.
   if (param.valuePrefix) {
     newValue = encodeForSource(param, param.valuePrefix) + newValue;
   }
   try {
-    mutatorFor(param.source)?.(requestSpec, param, newValue, sdk.hooks);
+    mutatorFor(sdk, param.source)?.(requestSpec, param, newValue, sdk.hooks);
   } catch (error) {
     sdk.hooks.log(`[Reflector++] mutateParamValue error: ${String(error)}`);
   }

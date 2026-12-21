@@ -46,6 +46,7 @@ function makeSpec(opts: Partial<SpecOptions> = {}): ProbeSpec {
 function makeSdk() {
   return {
     hooks: standardHooks(vi.fn()),
+    inputSources: testEngine.inputSources,
     options: { ...DEFAULT_ENGINE_OPTIONS },
     state: testEngine.state,
     codecs: testEngine.codecs,

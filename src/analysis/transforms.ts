@@ -1,3 +1,4 @@
+import type { ValueForm } from "#core/inputSource";
 import type { RequestParameter } from "#core/types";
 
 // Transformation bypasses (docs/reflection-gap-plan.md, Q14 and E2). A breakout char that does
@@ -201,24 +202,23 @@ export function alternateText(char: string, via: string): string | undefined {
   return alt && (alt.value ?? alt.wire);
 }
 
-// Sources injected as the URL-decoded value: the wire form goes straight into the query or
-// form pair, or the cookie. Sources carried in JSON get the decoded value, which the JSON
-// layer encodes; a path segment gets it too, and the path rewrite percent-encodes it whole.
-// Header, base64 and RawUrl values take no forms (gap plan E10).
-const WIRE_SOURCES = new Set(["URL", "Body", "ParamName", "Cookie"]);
-const VALUE_SOURCES = new Set(["UrlJson", "BodyJson", "BodyJsonRaw", "Path"]);
+// A wire value takes the wire form, straight into the pair; a decoded value takes the value
+// form, which the JSON layer or the path rewrite encodes. Verbatim values (a header, a base64
+// or raw query value) take no forms (gap plan E10).
+const WIRE_FORMS: ReadonlySet<ValueForm> = new Set(["plus", "percent"]);
+const DECODED_FORM: ValueForm = "decoded";
 
-export function takesAlternates(param: Pick<RequestParameter, "source">): boolean {
-  return WIRE_SOURCES.has(param.source) || VALUE_SOURCES.has(param.source);
+export function takesAlternates(param: Pick<RequestParameter, "form">): boolean {
+  return WIRE_FORMS.has(param.form) || param.form === DECODED_FORM;
 }
 
 // The text a probe puts in place of the char for `param`, if the form can be carried there.
 export function alternateInjection(
-  param: Pick<RequestParameter, "source">,
+  param: Pick<RequestParameter, "form">,
   alt: Alternate,
 ): string | undefined {
-  if (WIRE_SOURCES.has(param.source)) {
+  if (WIRE_FORMS.has(param.form)) {
     return alt.wire;
   }
-  return VALUE_SOURCES.has(param.source) ? alt.value : undefined;
+  return param.form === DECODED_FORM ? alt.value : undefined;
 }
