@@ -131,7 +131,7 @@ server (vuln-reflector), before release, with Reflector++ linked to this clone's
 param-repeater (https://github.com/pdstat/param-repeater) labels reflections with this engine's
 canonical context names, using a Java port of `payload/responseBodyPayloadGenerator.ts`,
 `analysis/bodyReflection/contextResolution.ts`, `analysis/contextMap.ts`,
-`analysis/bodyReflection/context.ts` and `payload/jsResponseBodyPayloadGenerator.ts`. When a
-change moves a context, the context corpus test fails; its diff is what to tell that side.
-There, `scripts/reflector-parity/generate.sh /path/to/reflector-core` re-runs this code over its
+`analysis/bodyReflection/context.ts`, `payload/jsResponseBodyPayloadGenerator.ts`,
+`payload/jsQuoteTable.ts`, `payload/tagPositions.ts` and `analysis/xmlSse.ts`. When a change moves
+a context, the context corpus test fails; its diff is what to tell that side. There, `scripts/reflector-parity/generate.sh /path/to/reflector-core` re-runs this code over its
 parity corpus (it bundles `src/` under the `reflector-core-source` condition).

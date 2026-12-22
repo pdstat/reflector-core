@@ -13,6 +13,8 @@ class that exists only inside Caido, so a test can stand one in only through a c
 
 ## Decision
 
+`index.ts` and `#core/caido` below are Reflector++'s; the interfaces and fakes are in this repo.
+
 - Interfaces declare only the members the plugin uses. The request and response ones have
   neutral names, as the engine of ADR-0023 uses them: `HttpRequest`, `ProbeSpec`,
   `HttpResponse`, `HttpBody`, `Exchange` in `#core/http`. `PluginSdk`, `FindingSpec` and
