@@ -22,6 +22,13 @@ pnpm test
 # A single test file
 npx vitest run tests/<filename>.test.ts
 
+# The gitignored real-traffic fixtures, on the maintainer's machine (docs/adr/0028)
+pnpm test:real
+
+# Scan the replay fixtures and large pages in QuickJS, against quickjs-budgets.json
+# (docs/adr/0027); --update rewrites the budgets
+node scripts/check-quickjs.ts
+
 # Type-check (tests, the engine under tsconfig.engine.json, scripts, lint rules), lint, format
 pnpm typecheck
 pnpm lint
@@ -99,9 +106,13 @@ Contract tests (docs/adr/0011) guard the outputs other programs read:
   detection changes a context, `tests/contracts/contextCorpus.test.ts` fails; rewrite the file
   with `npx vitest run tests/contracts -u` and review its diff.
 
-Reflector++ runs this engine against its deliberately vulnerable test server (vuln-reflector)
-and its real-traffic fixtures: a detection change is checked there before release, with
-Reflector++ linked to this clone's `dist/` (Reflector++'s CLAUDE.md, "Engine").
+Real-traffic fixtures are in `tests/replay/fixtures/real/`, a local git repository of their own
+that this one ignores. Never commit, copy or quote them here: the repository is public. After a
+deliberate change, commit it in that local repository.
+
+A detection change is run on them, and by Reflector++ against its deliberately vulnerable test
+server (vuln-reflector), before release, with Reflector++ linked to this clone's `dist/`
+(Reflector++'s CLAUDE.md, "Engine").
 
 ## Releasing
 

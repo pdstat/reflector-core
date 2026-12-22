@@ -2,7 +2,7 @@
   "name": "@pdstat/reflector-core",
   "description": "Detects HTTP parameter reflections: context, encoding and exploitability, with active probing through a host-supplied transport.",
   "license": "MIT",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "repository": {
     "type": "git",
@@ -82,8 +82,9 @@
     }
   },
   "scripts": {
-    "test": "vitest run --coverage",
-    "test:properties": "vitest run .property.",
+    "test": "vitest run --project unit --coverage",
+    "test:real": "vitest run --project real",
+    "test:properties": "vitest run --project unit .property.",
     "test:mutation": "stryker run",
     "test:eslint-rules": "vitest run --root eslint-rules",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.engine.json && tsc -p scripts && tsc -p eslint-rules",
@@ -128,6 +129,7 @@
     "jscpd": "5.4.3",
     "knip": "6.56.2",
     "prettier": "3.10.3",
+    "quickjs-emscripten": "0.32.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"

@@ -440,6 +440,11 @@ function baselineResponse(fixture: ReplayFixture): HttpResponse {
   return replayResponse(baseline.code ?? 200, baseline.body ?? "", baseline.headers ?? {});
 }
 
+/** The captured exchange a fixture's scan starts from. */
+export function replayExchange(fixture: ReplayFixture): Exchange {
+  return { request: replayRequest(fixture), response: baselineResponse(fixture) };
+}
+
 /**
  * Run a fixture through the real detection code and return the body + header findings
  * (AnalyzedReflectedParameter[]). Assert on context / severity / confirmed / chars to
@@ -452,8 +457,7 @@ export async function runFixture(fixture: ReplayFixture): Promise<ReplayResult> 
     checkJsResponseReflections: fixture.config?.checkJsResponseReflections ?? true,
   });
   const sdk = buildReplaySdk(fixture);
-  const request = replayRequest(fixture);
-  const response = baselineResponse(fixture);
+  const { request, response } = replayExchange(fixture);
   const reflected: RequestParameter[] = [];
   const body = await checkBodyReflections({ request, response }, sdk, false, reflected);
   const header = await checkHeaderReflections(request, response, sdk, reflected);
