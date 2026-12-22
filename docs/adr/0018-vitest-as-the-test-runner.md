@@ -12,8 +12,7 @@ errors in tests, and resolves modules differently from the Vite build.
 ## Decision
 
 Vitest replaces Jest. Its configuration is `vitest.config.ts`. It uses the build's resolver, so
-subpath imports (ADR-0016) resolve identically in tests and the bundle, and it can test `.vue`
-files.
+subpath imports (ADR-0016) resolve identically in tests and the bundle.
 The migration changes the runner only; test counts and outcomes must match before and after.
 
 ## Alternatives considered

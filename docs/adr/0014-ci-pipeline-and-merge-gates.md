@@ -13,10 +13,11 @@ The project had no CI. Every check depended on someone running it locally.
 `.github/workflows/ci.yml` runs on pull requests and pushes to `main`:
 
 - `static`: frozen install, type checks, audit (ADR-0002), ADR format, lint, format, dead code
-  and duplication (ADR-0015).
+  and duplication (ADR-0015), and the engine's imports (ADR-0023).
 - `comments`: on pull requests, the comment check of ADR-0012 over the lines they add.
-- `test`: the committed test suite. Real-traffic fixtures are never committed and never run in CI.
-- `build`: the plugin bundles, and each bundle stays within its size budget.
+- `test`: the committed test suite, then the build and what npm would publish (ADR-0024).
+  Real-traffic fixtures are never committed and never run in CI (ADR-0028).
+- `quickjs`: each replay fixture within its budget (ADR-0027).
 - `workflows`: actionlint and zizmor, through the same prek hooks used locally.
 
 A mutation workflow (ADR-0009) and a weekly deep property run (ADR-0010) sit beside it. Actions are
