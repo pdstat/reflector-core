@@ -32,6 +32,10 @@ export const SCRIPT_CLOSE_VIAS: ReadonlySet<string> = new Set(
   SCRIPT_CLOSE_FORMS.map((form) => form.via),
 );
 
+// A quote the server escapes to \" without escaping "\": sent as \", it arrives as an escaped
+// backslash and a live quote.
+export const BACKSLASH_QUOTE_VIA = "backslash-quote";
+
 // Forms a strict decoder rejects, failing the whole value: each is sent in a request of its own.
 export const PARSER_UNSAFE_FORMS = ["percent-u", "overlong-utf8"] as const;
 

@@ -6,6 +6,7 @@
   "foreign-quote-collision": 18,
   "generic-header-timing-allow-origin": 1,
   "html-comment": 1,
+  "js-dquote-escaped": 6,
   "js-response-sourcemap-comment": 2,
   "js-response-encoded-value-in-string": 2,
   "js-response-dquote-string-raw-lt": 1,

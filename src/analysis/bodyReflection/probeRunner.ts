@@ -56,6 +56,7 @@ import {
   alternatesFor,
   alternateText,
   PARSER_UNSAFE_FORMS,
+  BACKSLASH_QUOTE_VIA,
   SCRIPT_CLOSE_FORMS,
   takesAlternates,
 } from "#analysis/transforms";
@@ -68,6 +69,8 @@ import { isScanAborted, type ScanSdk } from "#core/scan";
 const LESS_THAN = "<";
 const GREATER_THAN = ">";
 const SPACE = " ";
+const LINE_BREAK = "\n";
+const SLASH = "/";
 const CONTENT_TYPE_HEADER = "Content-Type";
 const DOUBLE_QUOTE = '"';
 const SINGLE_QUOTE = "'";
@@ -2017,10 +2020,47 @@ async function readBatches(
   return readout;
 }
 
+// Behind an escaped quote the page's own closing quote is left over, and only a comment takes
+// it in: "//", or a line break and "-->" where "/" does not arrive.
+async function checkLineBreak(target: ProbeTarget, { chars }: Verdict): Promise<void> {
+  if (!chars.has(SLASH) && (await arrivesRaw(target, LINE_BREAK))) {
+    chars.add(LINE_BREAK);
+  }
+}
+
+// Whether `text` comes back as sent, between two markers.
+async function arrivesRaw(target: ProbeTarget, text: string): Promise<boolean> {
+  const { sdk, param } = target;
+  const pre = randomValue(sdk.hooks, AFFIX_LEN);
+  const suf = randomValue(sdk.hooks, AFFIX_LEN);
+  const spec = target.request.toSpec();
+  mutateParamValue(spec, param, pre + encodeForSource(param, text) + suf, sdk);
+  sdk.hooks.log(`[Reflector++] Probe of ${JSON.stringify(text)} for ${param.key}`);
+  try {
+    const probe = await sdk.requests.send(spec);
+    return (
+      probe.response
+        .getBody()
+        ?.toText()
+        .includes(pre + text + suf) ?? false
+    );
+  } catch (error) {
+    if (isScanAborted(error)) {
+      throw error;
+    }
+    sdk.hooks.log(`[Reflector++] Probe error for ${param.key}: ${String(error)}`);
+    return false;
+  }
+}
+
 // A "\" only matters in a quoted JS string if it defeats the quote escaping. Test
 // that directly; when the markers reflect but stay sealed, the "\" seen by the
 // per-char probe was an escaped (e.g. nested-serialized) copy, not a live one.
-async function checkBackslashCombo(target: ProbeTarget, verdict: Verdict): Promise<void> {
+async function checkBackslashCombo(
+  target: ProbeTarget,
+  verdict: Verdict,
+  variants: Record<string, EncodingVariant[]>,
+): Promise<void> {
   const successfulChars = verdict.chars;
   const enclosingQuote = /\((['"])\)$/.exec(verdict.bestContext)?.[1];
   if (
@@ -2037,6 +2077,9 @@ async function checkBackslashCombo(target: ProbeTarget, verdict: Verdict): Promi
     );
     if (outcome === "breakout") {
       successfulChars.add(enclosingQuote);
+      const form = BACKSLASH + enclosingQuote;
+      variants[enclosingQuote] = [{ form, via: BACKSLASH_QUOTE_VIA, layer: "server" }];
+      await checkLineBreak(target, verdict);
     }
     if (outcome === "sealed") {
       successfulChars.delete("\\");
@@ -2088,25 +2131,8 @@ function needsTagOpenProbe({ confirmed: isConfirmed, bestContext, chars }: Verdi
 }
 
 async function checkTagOpen(target: ProbeTarget, verdict: Verdict): Promise<void> {
-  if (!needsTagOpenProbe(verdict)) {
-    return;
-  }
-  const { sdk, param } = target;
-  const pre = randomValue(sdk.hooks, AFFIX_LEN);
-  const suf = randomValue(sdk.hooks, AFFIX_LEN);
-  const spec = target.request.toSpec();
-  mutateParamValue(spec, param, pre + encodeForSource(param, "><") + suf, sdk);
-  sdk.hooks.log(`[Reflector++] Tag-open probe for ${param.key}`);
-  try {
-    const probe = await sdk.requests.send(spec);
-    if (probe.response.getBody()?.toText().includes(`${pre}><${suf}`)) {
-      verdict.chars.add(LESS_THAN);
-    }
-  } catch (error) {
-    if (isScanAborted(error)) {
-      throw error;
-    }
-    sdk.hooks.log(`[Reflector++] Tag-open probe error for ${param.key}: ${String(error)}`);
+  if (needsTagOpenProbe(verdict) && (await arrivesRaw(target, "><"))) {
+    verdict.chars.add(LESS_THAN);
   }
 }
 
@@ -2221,7 +2247,7 @@ export async function runProbes(
     chars: successfulChars,
   };
   const { reflected: wasReflected } = state;
-  await checkBackslashCombo(target, verdict);
+  await checkBackslashCombo(target, verdict, variants);
   await checkScriptClose(target, verdict, variants);
   const ctxArr = contextInfo.context;
   verdict.bestContext = styleUrlLabel(ctxArr, verdict.bestContext, state);

@@ -18,7 +18,7 @@ import { attributeValueBreakout, hasCommentBreakout, hasScriptTagEscape } from "
 import { arrivesAs, isAngularSink, jsSinkSeverity } from "#analysis/jsSink";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { CAIDO_CAPABILITIES, type TransportCapabilities } from "#core/transport";
-import { SCRIPT_CLOSE_VIAS } from "#analysis/transforms";
+import { BACKSLASH_QUOTE_VIA, SCRIPT_CLOSE_VIAS } from "#analysis/transforms";
 import { mergeEncodedSignals, type EncodedSignalEntry } from "#analysis/mergeEncodedSignals";
 import { getSubdomainBreakoutChars } from "#analysis/redirectAnalysis";
 import { syntaxOfLabel } from "#analysis/ssti";
@@ -236,6 +236,7 @@ interface ReflectionInput {
   redirectPosition?: RedirectPosition | undefined;
   isJsResponse?: boolean | undefined;
   jsTrap?: JsTrap | undefined;
+  variants?: Variants | undefined;
 }
 
 function hasLtChar(chars: string[]): boolean {
@@ -331,10 +332,24 @@ function templateLiteralAssessment(chars: string[]): string {
   return "JS template literal reflection";
 }
 
-function jsInQuoteAssessment({ context, chars, isJsResponse }: ReflectionInput): string {
+// The form of a quote that only gets through behind a backslash.
+function backslashQuote(quote: string, variants: Variants | undefined): string | undefined {
+  return variants?.[quote]?.find(({ via }) => via === BACKSLASH_QUOTE_VIA)?.form;
+}
+
+function stringBreakoutAssessment({ context, chars, variants }: ReflectionInput): string {
+  const quote = breakingQuote(context, chars);
+  const escaped = backslashQuote(quote, variants);
+  return escaped
+    ? `String breakout via \`${escaped}\`: the server escapes the quote but not the backslash`
+    : `String breakout via \`${quote}\``;
+}
+
+function jsInQuoteAssessment(input: ReflectionInput): string {
+  const { chars, isJsResponse } = input;
   const parts: string[] = [];
   if (hasQuoteChar(chars)) {
-    parts.push(`String breakout via \`${breakingQuote(context, chars)}\``);
+    parts.push(stringBreakoutAssessment(input));
   }
   // In a standalone JS response the browser never parses HTML, so "</script>" is inert.
   if (hasLtChar(chars) && !isJsResponse) {
@@ -659,9 +674,12 @@ function caseSafe(payload: string, decoder: Codec | undefined, context: string):
 type Variants = Record<string, EncodingVariant[]>;
 
 // The form a test payload uses for a char: the first in catalogue order, a browser-layer one
-// first (gap plan E8). Never a script close tag ("</SCRIPT>"), which stands for a whole tag.
+// first (gap plan E8). Never a script close tag ("</SCRIPT>"), which stands for a whole tag, or
+// a quote behind a backslash, whose payload is written with it.
 function payloadForm(variants: EncodingVariant[] | undefined): string | undefined {
-  const forms = (variants ?? []).filter((variant) => !SCRIPT_CLOSE_VIAS.has(variant.via));
+  const forms = (variants ?? []).filter(
+    ({ via }) => !SCRIPT_CLOSE_VIAS.has(via) && via !== BACKSLASH_QUOTE_VIA,
+  );
   return (forms.find((variant) => variant.layer === "browser") ?? forms[0])?.form;
 }
 
@@ -1153,7 +1171,23 @@ function templateLiteralPayload({ chars, isJsResponse }: ReflectionInput): strin
   return undefined;
 }
 
-function jsInQuotePayload({ context, chars, isJsResponse }: ReflectionInput): string | undefined {
+// Each quote sent gains a backslash, so the page's own closing quote is commented out: "-->"
+// starts a line comment at the start of a line.
+function backslashQuotePayload(form: string, chars: string[]): string | undefined {
+  if (chars.includes(SLASH)) {
+    return `${form};alert(1)//`;
+  }
+  return chars.includes(LINE_FEED) ? `${form};alert(1)%0A-->` : undefined;
+}
+
+function stringBreakoutPayload({ context, chars, variants }: ReflectionInput): string | undefined {
+  const quote = breakingQuote(context, chars);
+  const escaped = backslashQuote(quote, variants);
+  return escaped ? backslashQuotePayload(escaped, chars) : `${quote}-alert(1)-${quote}`;
+}
+
+function jsInQuotePayload(input: ReflectionInput): string | undefined {
+  const { context, chars, isJsResponse } = input;
   const hasQuote = hasQuoteChar(chars);
   const canEscapeScript = hasLtChar(chars) && !isJsResponse;
   const quote = breakingQuote(context, chars);
@@ -1162,7 +1196,7 @@ function jsInQuotePayload({ context, chars, isJsResponse }: ReflectionInput): st
     return `${quote}</script><svg onload=alert(1)>`;
   }
   if (hasQuote) {
-    return `${quote}-alert(1)-${quote}`;
+    return stringBreakoutPayload(input);
   }
   if (canEscapeScript) {
     return `</script><svg onload=alert(1)>`;
@@ -1602,6 +1636,7 @@ function reflectionInput(param: AnalyzedReflectedParameter): ReflectionInput {
     redirectPosition: param.redirectPosition,
     isJsResponse: param.isJsResponse,
     jsTrap: param.jsTrap,
+    variants: param.variants,
   };
 }
 
