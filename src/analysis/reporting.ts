@@ -235,6 +235,7 @@ interface ReflectionInput {
   headers?: string[] | undefined;
   redirectPosition?: RedirectPosition | undefined;
   isJsResponse?: boolean | undefined;
+  jsTrap?: JsTrap | undefined;
 }
 
 function hasLtChar(chars: string[]): boolean {
@@ -1183,8 +1184,23 @@ function jsPayload({ chars, isJsResponse }: ReflectionInput): string | undefined
   return undefined;
 }
 
+// In code, an expression runs as the whole handler, an argument or an operand. A value held in
+// a string or comment it cannot end only gets out by ending the attribute: the probes then
+// leave no quote but the attribute's own.
+function eventHandlerPayload({ context, chars, jsTrap }: ReflectionInput): string | undefined {
+  if (chars.includes(OPEN_PAREN)) {
+    return `alert(1)`;
+  }
+  if (isUnquotedLabel(context)) {
+    return unquotedBreakoutPayload(chars);
+  }
+  return jsTrap && hasQuoteChar(chars)
+    ? quotedBreakoutPayload(breakingQuote(context, chars))
+    : undefined;
+}
+
 function scriptPayload(input: ReflectionInput): PayloadMatch | undefined {
-  const { canonical, chars } = input;
+  const { canonical } = input;
   if (canonical === CONTEXT.JS_TEMPLATE_LITERAL) {
     return { payload: templateLiteralPayload(input) };
   }
@@ -1195,7 +1211,7 @@ function scriptPayload(input: ReflectionInput): PayloadMatch | undefined {
     return { payload: jsPayload(input) };
   }
   if (canonical === CONTEXT.EVENT_HANDLER) {
-    return { payload: chars.length > 0 ? `)-alert(1)-(` : undefined };
+    return { payload: eventHandlerPayload(input) };
   }
   if (canonical === CONTEXT.IMPORT_MAP || canonical === CONTEXT.IMPORT_MAP_STRING) {
     return { payload: `https://attacker.com/malicious.js` };
@@ -1585,6 +1601,7 @@ function reflectionInput(param: AnalyzedReflectedParameter): ReflectionInput {
     headers: param.headers,
     redirectPosition: param.redirectPosition,
     isJsResponse: param.isJsResponse,
+    jsTrap: param.jsTrap,
   };
 }
 

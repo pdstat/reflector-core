@@ -1,6 +1,7 @@
 {
   "css-url": 1,
   "encoded-html-text-raw-script-string": 5,
+  "event-handler-unquoted": 1,
   "example-js-string-unescaped": 1,
   "foreign-quote-collision": 18,
   "generic-header-timing-allow-origin": 1,
