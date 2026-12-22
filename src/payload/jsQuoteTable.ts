@@ -8,7 +8,8 @@
 // buildQuoteOpenTable: for each offset i, the index of the JS string quote open before
 // src[i], or -1 in code position. Backslash escapes only inside a string; outside a string
 // any of " ' ` opens one, and only the same char closes it. A "..." or '...' string also
-// ends at a line break: it cannot hold one, and a browser reads the script on from there.
+// ends at a line break: it cannot hold one, and a browser reads the script on from there. A
+// template's ${...} is code up to its matching "}".
 
 type Quote = '"' | "'" | "`";
 
@@ -34,50 +35,113 @@ class NextOf {
   }
 }
 
-/** Builds the quote-open table described above; it has src.length + 1 entries. */
-export function buildQuoteOpenTable(src: string): Int32Array {
-  const length = src.length;
-  const table = new Int32Array(length + 1);
-  const double = new NextOf(src, '"');
-  const single = new NextOf(src, "'");
-  const backtick = new NextOf(src, "`");
-  const closers: Record<Quote, NextOf> = { '"': double, "'": single, "`": backtick };
-  const backslash = new NextOf(src, "\\");
-  const lineFeed = new NextOf(src, "\n");
-  const carriageReturn = new NextOf(src, "\r");
-  let open = -1;
-  let i = 0;
-  while (i < length) {
-    if (open === -1) {
-      const quoteAt = Math.min(double.from(i), single.from(i), backtick.from(i));
-      if (quoteAt === Infinity) {
-        table.fill(-1, i, length);
-        break;
+// A template literal whose ${...} is open, and the braces open inside that expression.
+interface Expression {
+  template: number;
+  depth: number;
+}
+
+class QuoteOpenTable {
+  readonly table: Int32Array;
+  private readonly closers: Record<Quote, NextOf>;
+  private readonly backslash: NextOf;
+  private readonly lineFeed: NextOf;
+  private readonly carriageReturn: NextOf;
+  private readonly dollarBrace: NextOf;
+  private readonly openBrace: NextOf;
+  private readonly closeBrace: NextOf;
+  // Each open ${...}, innermost last.
+  private readonly expressions: Expression[] = [];
+  private open = -1;
+  private i = 0;
+
+  constructor(private readonly src: string) {
+    this.table = new Int32Array(src.length + 1);
+    this.closers = {
+      '"': new NextOf(src, '"'),
+      "'": new NextOf(src, "'"),
+      "`": new NextOf(src, "`"),
+    };
+    this.backslash = new NextOf(src, "\\");
+    this.lineFeed = new NextOf(src, "\n");
+    this.carriageReturn = new NextOf(src, "\r");
+    this.dollarBrace = new NextOf(src, "${");
+    this.openBrace = new NextOf(src, "{");
+    this.closeBrace = new NextOf(src, "}");
+  }
+
+  build(): Int32Array {
+    while (this.i < this.src.length) {
+      if (this.open === -1) {
+        this.leaveCode();
+      } else {
+        this.leaveString(this.src[this.open] as Quote);
       }
-      table.fill(-1, i, quoteAt + 1);
-      open = quoteAt;
-      i = quoteAt + 1;
-      continue;
     }
-    const quote = src[open] as Quote;
-    const lineBreak = quote === "`" ? Infinity : Math.min(lineFeed.from(i), carriageReturn.from(i));
-    const close = Math.min(closers[quote].from(i), lineBreak);
-    const esc = backslash.from(i);
-    if (esc < close) {
-      const end = Math.min(escapeEnd(src, esc), length);
-      table.fill(open, i, end);
-      i = end;
-    } else if (close !== Infinity) {
-      table.fill(open, i, close + 1);
-      open = -1;
-      i = close + 1;
-    } else {
-      table.fill(open, i, length);
-      i = length;
+    this.table[this.src.length] = this.open;
+    return this.table;
+  }
+
+  // Marks the text up to `end` as inside what is open now, and moves there.
+  private fillTo(end: number): void {
+    const stop = Math.min(end, this.src.length);
+    this.table.fill(this.open, this.i, stop);
+    this.i = stop;
+  }
+
+  // From code to just past the next quote, which opens a string, or the next brace of a ${...}.
+  private leaveCode(): void {
+    const { i, closers } = this;
+    const quoteAt = Math.min(closers['"'].from(i), closers["'"].from(i), closers["`"].from(i));
+    const expression = this.expressions.at(-1);
+    const braceAt = expression
+      ? Math.min(this.openBrace.from(i), this.closeBrace.from(i))
+      : Infinity;
+    this.fillTo(Math.min(quoteAt, braceAt) + 1);
+    if (quoteAt < braceAt) {
+      this.open = quoteAt;
+    } else if (expression && braceAt !== Infinity) {
+      this.crossBrace(expression, braceAt);
     }
   }
-  table[length] = open;
-  return table;
+
+  // The "}" that closes no brace of the expression's own ends it, back in the template.
+  private crossBrace(expression: Expression, braceAt: number): void {
+    if (this.src.charCodeAt(braceAt) === OPEN_BRACE) {
+      expression.depth++;
+    } else if (expression.depth > 0) {
+      expression.depth--;
+    } else {
+      this.expressions.pop();
+      this.open = expression.template;
+    }
+  }
+
+  private leaveString(quote: Quote): void {
+    const { i } = this;
+    const isTemplate = quote === "`";
+    const lineBreak = isTemplate
+      ? Infinity
+      : Math.min(this.lineFeed.from(i), this.carriageReturn.from(i));
+    const expressionAt = isTemplate ? this.dollarBrace.from(i) : Infinity;
+    const close = Math.min(this.closers[quote].from(i), lineBreak);
+    const esc = this.backslash.from(i);
+    if (esc < Math.min(close, expressionAt)) {
+      this.fillTo(escapeEnd(this.src, esc));
+    } else if (expressionAt < close) {
+      this.fillTo(expressionAt + 2);
+      this.expressions.push({ template: this.open, depth: 0 });
+      this.open = -1;
+    } else {
+      this.fillTo(close + 1);
+      this.open = close === Infinity ? this.open : -1;
+    }
+  }
+}
+
+/** Builds the quote-open table described above; it has src.length + 1 entries. */
+export function buildQuoteOpenTable(src: string): Int32Array {
+  return new QuoteOpenTable(src).build();
 }
 
 // Offset just past the escape whose "\" is at `esc`: a "\r\n" after it is one line break.

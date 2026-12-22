@@ -12,33 +12,64 @@ function closesString(src: string, open: number, char: string | undefined): bool
   return char === src[open] || (src[open] !== "`" && (char === "\n" || char === "\r"));
 }
 
-// The quote open after the unescaped char at `index`, or -1 when none is.
-function nextOpen(src: string, index: number, open: number): number {
+interface Expression {
+  template: number;
+  depth: number;
+}
+
+function startsExpression(src: string, index: number, open: number): boolean {
+  return src[index] === "{" && src[index - 1] === "$" && index - 1 > open;
+}
+
+// The quote open after the unescaped char at `index`, or -1 when none is. `expressions` holds
+// each open ${...}, innermost last.
+function nextOpen(src: string, index: number, open: number, expressions: Expression[]): number {
   const char = src[index];
   if (open === -1) {
-    return isQuoteChar(char) ? index : -1;
+    return isQuoteChar(char) ? index : afterBrace(char, expressions);
+  }
+  if (src[open] === "`" && startsExpression(src, index, open)) {
+    expressions.push({ template: open, depth: 0 });
+    return -1;
   }
   return char !== "\\" && closesString(src, open, char) ? -1 : open;
 }
 
-// The character loop buildQuoteOpenTable replaced. A "..." or '...' string also ends at a
-// line break, unless a backslash continues it (one before "\r\n" escapes both).
+function afterBrace(char: string | undefined, expressions: Expression[]): number {
+  const inner = expressions.at(-1);
+  if (inner && char === "{") {
+    inner.depth++;
+  } else if (inner && char === "}" && inner.depth-- === 0) {
+    expressions.pop();
+    return inner.template;
+  }
+  return -1;
+}
+
+// buildQuoteOpenTable as a loop over characters. A "..." or '...' string also ends at a line
+// break, unless a backslash continues it (one before "\r\n" escapes both).
 function reference(src: string): Int32Array {
   const table = new Int32Array(src.length + 1);
+  const expressions: Expression[] = [];
   let open = -1;
   let isEscaped = false;
+  let isDollarEscaped = false;
   for (let i = 0; i < src.length; i++) {
     table[i] = open;
     const char = src[i];
     if (isEscaped) {
       isEscaped = false;
+      isDollarEscaped = char === "$";
       if (isCrlfAt(src, i)) {
         table[++i] = open;
       }
       continue;
     }
     isEscaped = open !== -1 && char === "\\";
-    open = nextOpen(src, i, open);
+    if (!(isDollarEscaped && char === "{")) {
+      open = nextOpen(src, i, open, expressions);
+    }
+    isDollarEscaped = false;
   }
   table[src.length] = open;
   return table;
@@ -62,14 +93,19 @@ describe("buildQuoteOpenTable", () => {
     [')]}\'\n["v"]', "a quote that a line break ends"],
     ["s = 'a\\\nb' + \"c\\\r\nd\"", "strings a backslash continues over a line break"],
     ["t = `a\nb'c` + 'd\re'", "a line break in a template, then in a string"],
+    ['t = `a${"b"}c`; d', "a string in a template expression"],
+    ["t = `a${ {b: `x${1}y`}['c'] }d` + 'e'", "braces and a template inside an expression"],
+    ["t = `a\\${'b'}c`", "an escaped expression start"],
+    ["t = `a${b", "an expression that never ends"],
+    ["a = {b: 1}; c = '}'", "braces outside any template"],
   ])("matches the character loop on %j (%s)", (src) => {
     expect(Array.from(buildQuoteOpenTable(src))).toEqual(Array.from(reference(src)));
   });
 
   test("matches the character loop on random scripts", () => {
     const next = rng(5);
-    const alphabet = ['"', "'", "`", "\\", "\n", "\r", "a", " ", ";"];
-    for (let round = 0; round < 3000; round++) {
+    const alphabet = ['"', "'", "`", "\\", "\n", "\r", "a", " ", ";", "$", "{", "}", "${"];
+    for (let round = 0; round < 6000; round++) {
       const src = randomScript(next, alphabet);
       expect([src, Array.from(buildQuoteOpenTable(src))]).toEqual([
         src,
