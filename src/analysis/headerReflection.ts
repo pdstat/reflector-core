@@ -233,6 +233,8 @@ function headersCarrying(
   return confirmed;
 }
 
+// Read in the confirmed headers alone: the probe can send the value to another header too (a
+// Location the original response did not have), where other chars get through.
 function confirmedChars(
   headers: Record<string, string | string[]>,
   markers: Parameters<typeof ResponseHeaderPayloadGenerator.detect>[1],
@@ -241,7 +243,10 @@ function confirmedChars(
   if (!confirmed.length) {
     return [];
   }
-  return ResponseHeaderPayloadGenerator.detect(headers, markers).allowedChars;
+  const own = Object.fromEntries(
+    Object.entries(headers).filter(([name]) => confirmed.includes(name)),
+  );
+  return ResponseHeaderPayloadGenerator.detect(own, markers).allowedChars;
 }
 
 // `prefix` goes before the canary: the original value, for a server that checks how it starts.

@@ -443,6 +443,23 @@ describe("checkHeaderReflections", () => {
     expectHeaderFinding(out[0], "p", ["X-Ref-Case"]);
   });
 
+  test("chars that get through only in another header are not credited to this one", async () => {
+    const req = makeRequest({ query: "d=identicon" });
+    // Unknown values redirect, with some chars raw in a Location the page itself never had.
+    const sdk = respondingTo((query) => ({
+      Link: `<https://a.example/x?${query}>; rel="canonical"`,
+      Location: `https://i.example/${decodeURIComponent(query).replace(/[<>"]/g, "")}`,
+    }));
+    const response = makeResponse({
+      Link: '<https://a.example/x?d=identicon>; rel="canonical"',
+    });
+    const out = await checkHeaderReflections(req, response, sdk);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.headers).toEqual(["Link"]);
+    expect(out[0]?.severity).toBe("low");
+    expect(out[0]?.aggressive ?? []).not.toEqual(expect.arrayContaining([","]));
+  });
+
   test("trailing-query redirect reflection stays low even when breakout chars survive (canary position)", async () => {
     const req = makeRequest({ query: "p=abc123" });
     // Server reflects the controlled value as a trailing query parameter, while the value
