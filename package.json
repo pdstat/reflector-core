@@ -14,6 +14,26 @@
     "contracts/reflector-data.schema.json"
   ],
   "exports": {
+    ".": {
+      "reflector-core-source": "./src/index.ts",
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    },
+    "./testing": {
+      "reflector-core-source": "./tests/testing.ts",
+      "types": "./dist/tests/testing.d.ts",
+      "default": "./dist/tests/testing.js"
+    },
+    "./testing/contract": {
+      "reflector-core-source": "./tests/contracts/reflectorData.ts",
+      "types": "./dist/tests/contracts/reflectorData.d.ts",
+      "default": "./dist/tests/contracts/reflectorData.js"
+    },
+    "./testing/setup": {
+      "reflector-core-source": "./tests/contracts/setup.ts",
+      "types": "./dist/tests/contracts/setup.d.ts",
+      "default": "./dist/tests/contracts/setup.js"
+    },
     "./*": {
       "types": "./dist/src/*.d.ts",
       "default": "./dist/src/*.js"

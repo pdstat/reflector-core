@@ -6,7 +6,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     setupFiles: ["tests/contracts/setup.ts", "tests/fastCheckSetup.ts"],
-    include: ["tests/**/*.test.ts"],
+    include: ["tests/**/*.test.ts", "examples/**/*.test.ts"],
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],

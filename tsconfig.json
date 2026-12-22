@@ -6,6 +6,7 @@
   "include": [
     "src/**/*",
     "tests/**/*",
+    "examples/**/*",
     "vitest.config.ts",
     "vitest.mutation.config.ts",
     "knip.config.ts"

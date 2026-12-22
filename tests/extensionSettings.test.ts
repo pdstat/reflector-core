@@ -4,7 +4,8 @@ import type { Enricher, SeverityRule } from "#core/enricher";
 import { DEFAULT_EXTENSIONS } from "#core/extensions";
 import type { ProbeSpec } from "#core/http";
 import type { InputSource } from "#core/inputSource";
-import { check as makeCheck, found, freshState, names, scanWith } from "#fakes/extensions";
+import { check as makeCheck, found, names, scanSite } from "#fakes/extensions";
+import { freshState } from "#fakes/scan";
 import { fakeResponse } from "#fakes/caido";
 import { HEADER_SOURCE_ID } from "#utils/requestSources";
 
@@ -39,7 +40,7 @@ function counter(seen: Seen, checkId = COUNT_ID): Check<CountOptions, CountState
 }
 
 function creating(extensionOptions: Readonly<Record<string, unknown>>) {
-  return () => scanWith([...DEFAULT_EXTENSIONS, counter([])], { extensionOptions });
+  return () => scanSite([...DEFAULT_EXTENSIONS, counter([])], { extensionOptions });
 }
 
 interface Tagged {
@@ -52,8 +53,8 @@ interface Calls {
 describe("extension options", () => {
   test("the defaults are used, and the host's are merged over them", async () => {
     const seen: Seen = [];
-    await scanWith([counter(seen)]);
-    await scanWith([counter(seen)], { extensionOptions: { [COUNT_ID]: { step: 5 } } });
+    await scanSite([counter(seen)]);
+    await scanSite([counter(seen)], { extensionOptions: { [COUNT_ID]: { step: 5 } } });
     expect(seen.map(({ options }) => options)).toEqual([
       { step: 1, label: "plain" },
       { step: 5, label: "plain" },
@@ -94,7 +95,7 @@ describe("extension options", () => {
         },
       },
     };
-    expect(() => scanWith([broken])).toThrow('"acme/count": checking its options threw: boom');
+    expect(() => scanSite([broken])).toThrow('"acme/count": checking its options threw: boom');
   });
 });
 
@@ -103,16 +104,16 @@ describe("extension state", () => {
     const state = freshState();
     const seen: Seen = [];
     const other: Seen = [];
-    await scanWith([counter(seen), counter(other, "acme/other")], { state });
-    await scanWith([counter(seen)], { state });
+    await scanSite([counter(seen), counter(other, "acme/other")], { state });
+    await scanSite([counter(seen)], { state });
     expect(seen.map(({ total }) => total)).toEqual([1, 2]);
     expect(other.map(({ total }) => total)).toEqual([1]);
   });
 
   test("a fresh EngineState starts it afresh", async () => {
     const seen: Seen = [];
-    await scanWith([counter(seen)]);
-    await scanWith([counter(seen)]);
+    await scanSite([counter(seen)]);
+    await scanSite([counter(seen)]);
     expect(seen.map(({ total }) => total)).toEqual([1, 1]);
   });
 
@@ -130,7 +131,7 @@ describe("extension state", () => {
     };
     const seen: Seen = [];
     const fine = makeCheck("acme/fine", found("one"));
-    const result = await scanWith([broken, rule, fine, counter(seen, "acme/other")]);
+    const result = await scanSite([broken, rule, fine, counter(seen, "acme/other")]);
     expect(names(result)).toEqual(["one"]);
     expect(seen).toHaveLength(1);
     expect(result.errors).toEqual([
@@ -183,7 +184,7 @@ describe("extension state", () => {
     };
     const finds = makeCheck("acme/finds", found("one"));
     const responseHeaders = DEFAULT_EXTENSIONS.filter((each) => each.id === HEADER_CHECK_ID);
-    await scanWith([...responseHeaders, finds, rule, enricher, source], {
+    await scanSite([...responseHeaders, finds, rule, enricher, source], {
       extensionOptions: { "acme/rule": { tag: "mine" } },
     });
     expect(seen).toEqual(["source default 1", "rule mine 1", "enricher default 1"]);
@@ -194,7 +195,7 @@ describe("leaving a built-in out", () => {
   async function forwardingProbes(...leftOut: string[]): Promise<ProbeSpec[]> {
     const sent: ProbeSpec[] = [];
     const kept = DEFAULT_EXTENSIONS.filter((extension) => !leftOut.includes(extension.id));
-    await scanWith(kept, { sent });
+    await scanSite(kept, { sent });
     return sent.filter((spec) => spec.getHeader("X-Forwarded-Host") !== undefined);
   }
 
@@ -215,19 +216,19 @@ describe("leaving a built-in out", () => {
     const withoutHeaders = DEFAULT_EXTENSIONS.filter(
       (extension) => extension.id !== HEADER_CHECK_ID,
     );
-    const all = await scanWith(DEFAULT_EXTENSIONS, { respond: redirect });
+    const all = await scanSite(DEFAULT_EXTENSIONS, { respond: redirect });
     expect(names(all)).toContain("header:X-Forwarded-Host");
-    const without = await scanWith(withoutHeaders, { respond: redirect });
+    const without = await scanSite(withoutHeaders, { respond: redirect });
     expect(names(without)).toEqual([]);
   });
 
   test("the endpoints a built-in check probed are remembered in the EngineState", async () => {
     const state = freshState();
     const sent: ProbeSpec[] = [];
-    await scanWith(DEFAULT_EXTENSIONS, { state, sent });
+    await scanSite(DEFAULT_EXTENSIONS, { state, sent });
     const first = sent.length;
     expect(first).toBeGreaterThan(0);
-    await scanWith(DEFAULT_EXTENSIONS, { state, sent });
+    await scanSite(DEFAULT_EXTENSIONS, { state, sent });
     expect(sent).toHaveLength(first);
   });
 });

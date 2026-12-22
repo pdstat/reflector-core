@@ -30,3 +30,4 @@ their numbers; the ones about the plugin alone stayed there.
 | [0023](0023-extract-reflector-core.md)           | Extract the engine into reflector-core         |
 | [0024](0024-publish-compiled-javascript.md)      | Publish compiled JavaScript                    |
 | [0025](0025-extension-api.md)                    | Extension API                                  |
+| [0026](0026-public-entry-points.md)              | Public entry points                            |
