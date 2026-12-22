@@ -13,7 +13,8 @@ import {
 import { CODEC_IDS, type Codec } from "#core/codec";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 
-import { prettyPrintContext, toCanonical, CONTEXT } from "#analysis/contextMap";
+import { prettyPrintContext, toCanonical, CONTEXT, isTemplateElement } from "#analysis/contextMap";
+import { hasScriptTagEscape } from "#analysis/scoring";
 import { arrivesAs, isAngularSink, jsSinkSeverity } from "#analysis/jsSink";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { CAIDO_CAPABILITIES, type TransportCapabilities } from "#core/transport";
@@ -434,7 +435,23 @@ function namespaceAssessment({ canonical, chars }: ReflectionInput): string | un
   return undefined;
 }
 
-function markupAssessment({ canonical, chars }: ReflectionInput): string | undefined {
+function canCloseTemplate(context: string, chars: string[]): boolean {
+  return isTemplateElement(context) && hasScriptTagEscape(chars);
+}
+
+function tagInjectionAssessment(context: string, chars: string[]): string {
+  if (!hasLtChar(chars)) {
+    return "HTML reflection, no tag injection chars";
+  }
+  if (canCloseTemplate(context, chars)) {
+    return "`<template>` escape via `</template>` + tag injection";
+  }
+  return isTemplateElement(context)
+    ? "Tag injection inside an inert `<template>`: runs only if a script clones it"
+    : "Tag injection — reflected XSS or dangling-markup exfiltration";
+}
+
+function markupAssessment({ canonical, context, chars }: ReflectionInput): string | undefined {
   const hasLt = hasLtChar(chars);
   if (canonical === CONTEXT.HTML_BASE_INJECTION) {
     if (hasLt) {
@@ -443,10 +460,7 @@ function markupAssessment({ canonical, chars }: ReflectionInput): string | undef
     return "Early HTML reflection before relative URLs";
   }
   if (canonical === CONTEXT.HTML) {
-    if (hasLt) {
-      return "Tag injection — reflected XSS or dangling-markup exfiltration";
-    }
-    return "HTML reflection, no tag injection chars";
+    return tagInjectionAssessment(context, chars);
   }
   if (canonical === CONTEXT.HTML_COMMENT) {
     return "HTML comment reflection";
@@ -1185,13 +1199,14 @@ function namespacePayload({ canonical, chars }: ReflectionInput): PayloadMatch |
   return undefined;
 }
 
-function markupPayload({ canonical, chars }: ReflectionInput): PayloadMatch | undefined {
+function markupPayload({ canonical, context, chars }: ReflectionInput): PayloadMatch | undefined {
   const hasLt = hasLtChar(chars);
   if (canonical === CONTEXT.HTML_BASE_INJECTION) {
     return { payload: hasLt ? `<base href="https://attacker.com/">` : undefined };
   }
   if (canonical === CONTEXT.HTML) {
-    return { payload: hasLt ? `<img src=x onerror=alert(1)>` : undefined };
+    const closeTag = canCloseTemplate(context, chars) ? "</template>" : "";
+    return { payload: hasLt ? `${closeTag}<img src=x onerror=alert(1)>` : undefined };
   }
   return undefined;
 }

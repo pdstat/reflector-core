@@ -425,3 +425,8 @@ export function prettyPrintContext(raw?: string): string | undefined {
     (isLabelFamily(canonical) ? raw.trim() : canonical)
   );
 }
+
+// A label for text inside a <template> element, whose canonical context is plain "html".
+export function isTemplateElement(label: string): boolean {
+  return /^template html/i.test(label);
+}

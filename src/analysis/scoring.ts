@@ -137,7 +137,8 @@ function hasTagEscape(chars: string[]): boolean {
   return allows(chars, "<");
 }
 
-function hasScriptTagEscape(chars: string[]): boolean {
+// "<" and "/" write a closing tag, ending the element the value sits in.
+export function hasScriptTagEscape(chars: string[]): boolean {
   return allows(chars, "<") && allows(chars, "/");
 }
 
