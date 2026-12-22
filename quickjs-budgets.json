@@ -22,6 +22,7 @@
   "redirect-scheme": 1,
   "unquoted-attr-requoted-on-space": 7,
   "script-string-close-sequence-escaped": 5,
+  "short-value-chance": 17,
   "style-attr-unquoted-nospace": 3,
   "template-element": 1,
   "unquoted-attr-no-breakout": 4,

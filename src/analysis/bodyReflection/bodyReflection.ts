@@ -747,9 +747,13 @@ function unconfirmedFinding(outcome: ProbeOutcome, graded: Graded): ReflectedPar
   scan.sdk.hooks.log(
     `[Reflector++] Logging unconfirmed reflection for "${outcome.param.key}" (probe markers reflected, no dangerous chars confirmed)`,
   );
+  const markerCount = firstBatchCountOf(outcome)?.matches.length ?? 0;
   return {
     name: outcome.param.key,
     matches: baseline.matches,
+    ...(markerCount > 0 && markerCount !== baseline.matches.length
+      ? { reflectionCount: markerCount }
+      : {}),
     context: graded.resolvedCtx,
     aggressive: undefined,
     source: outcome.param.source,
