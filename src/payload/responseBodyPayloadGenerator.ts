@@ -307,6 +307,7 @@ class ResponseBodyPayloadGenerator {
   private lowerCache = new Map<string, string>();
   private quoteOpenTables = new Map<string, Int32Array>();
   private bodyLowerCache?: string;
+  private plaintextOpenCache?: number;
   private tagSpanCache?: Spans;
   private handlerSpanCache?: Spans;
   private tagPositionIndex?: TagPositions;
@@ -612,12 +613,12 @@ class ResponseBodyPayloadGenerator {
   // the rest of the document as text from there on (the element has no end tag), while
   // node-html-parser drops the element and reports that text as ordinary flow text.
   private onlyAfterPlaintext(marker: string): boolean {
-    const bodyLC = this.bodyLower();
-    const open = bodyLC.search(/<plaintext[\s/>]/);
+    this.plaintextOpenCache ??= this.bodyLower().search(/<plaintext[\s/>]/);
+    const open = this.plaintextOpenCache;
     if (open === -1) {
       return false;
     }
-    const first = bodyLC.indexOf(marker.toLowerCase());
+    const first = this.bodyLower().indexOf(marker.toLowerCase());
     return first !== -1 && first > open;
   }
 
