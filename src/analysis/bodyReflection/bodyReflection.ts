@@ -19,8 +19,8 @@ import {
   nonBlankHeaderValue,
 } from "#utils/http";
 import { enumerateRequestParameters } from "#utils/params";
-import { classifySeverity } from "#analysis/scoring";
-import { toCanonical, CONTEXT } from "#analysis/contextMap";
+import { classifySeverity, hasScriptTagEscape } from "#analysis/scoring";
+import { toCanonical, CONTEXT, isTemplateElement } from "#analysis/contextMap";
 import JsonResponseBodyPayloadGenerator from "#payload/jsonResponseBodyPayloadGenerator";
 import JsResponseBodyPayloadGenerator from "#payload/jsResponseBodyPayloadGenerator";
 import ResponseBodyPayloadGenerator from "#payload/responseBodyPayloadGenerator";
@@ -927,6 +927,7 @@ function gradeConfirmed(
   const severity = correctedSeverity(
     scan,
     resolvedCtx,
+    allowedChars,
     classifySeverity({
       confirmed: true,
       allowedChars,
@@ -940,10 +941,11 @@ function gradeConfirmed(
 
 // Genuine reflections not executable as-is: a 3xx body (the browser follows the redirect) and
 // an RSC flight body are not rendered, so cap at low; <template> content is inert until a
-// script clones it, so cap tag injection there at medium.
+// script clones it, so cap tag injection there at medium unless "</template>" can be written.
 function correctedSeverity(
   scan: BodyScan,
   resolvedCtx: string,
+  allowedChars: string[],
   severity: ReturnType<typeof classifySeverity>,
 ): ReturnType<typeof classifySeverity> {
   const { isNonRenderedBody, baselineCode } = scan;
@@ -954,7 +956,8 @@ function correctedSeverity(
   ) {
     return "low";
   }
-  if (/^template html/i.test(resolvedCtx) && (severity === "high" || severity === "critical")) {
+  const isInertTemplate = isTemplateElement(resolvedCtx) && !hasScriptTagEscape(allowedChars);
+  if (isInertTemplate && SEVERITY_ORDER[severity] < SEVERITY_ORDER.medium) {
     return "medium";
   }
   return severity;

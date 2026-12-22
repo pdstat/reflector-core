@@ -16,7 +16,7 @@ export default defineConfig({
       thresholds: {
         autoUpdate: (measured: number): number => Math.floor(measured),
         statements: 95,
-        branches: 89,
+        branches: 90,
         functions: 98,
         lines: 95,
       },
