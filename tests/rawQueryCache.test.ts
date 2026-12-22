@@ -181,6 +181,17 @@ describe("checkInputSources on a cache that ignores the query", () => {
     expect(sent.some((query) => /["'<>]/.test(query))).toBe(false);
   });
 
+  test("a page that writes the pair itself, and says no cache served it, is no stored copy", async () => {
+    const visited = fakeRequest({ url: "http://c4.test/p?a=12345" });
+    const body = 'load("//d.test/rm.js?a=12345")';
+    const headers = {
+      "Content-Type": "application/javascript",
+      "Cache-Control": "public,max-age=10800",
+    };
+    const sdk = fakeScanSdk(() => Promise.resolve(fakeExchange(fakeResponse({ headers, body }))));
+    expect(await checkInputSources(visited, sdk, true, new Set())).toEqual([]);
+  });
+
   test("without a cache in front, a page echoing the raw query is not called unkeyed", async () => {
     const visited = fakeRequest({ url: "http://c3.test/p?rg=visitval" });
     const { sdk } = site({ key: "none" });

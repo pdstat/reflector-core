@@ -6,7 +6,7 @@ import { addPair } from "#utils/query";
 import { randomValue } from "#utils/text";
 import { checkBodyParams } from "#analysis/bodyReflection/bodyReflection";
 import { checkRawQueryCache, storedCopyFinding } from "#analysis/rawQueryCache";
-import { isCacheable } from "#analysis/cache";
+import { servedFromCache } from "#analysis/cache";
 
 // Parameter names and the raw query as input sources (docs/reflection-gap-plan.md, Q18).
 // Once per endpoint the request is re-sent with an extra `<name>=<value>` pair. Where the
@@ -56,14 +56,13 @@ function discoveredParams(
 const MIN_ECHOED_QUERY_LENGTH = 4;
 
 // A cache that ignores the query serves discovery the page stored for the request's own
-// query: the body echoes that query whole and nothing of the added pair. The raw query is then
-// probed through its first pair.
+// query: the body echoes that query whole and nothing of the added pair. The response has to
+// say a cache served it: a page that writes "?a=" and the value itself reads the same.
 function cachedQueryEcho(
   request: HttpRequest,
   response: HttpResponse,
   bodyText: string,
   value: string,
-  now: number,
 ): RequestParameter | undefined {
   const query = request.getQuery();
   const [first = ""] = query.split("&");
@@ -74,7 +73,7 @@ function cachedQueryEcho(
     separator === first.length - 1 ||
     !bodyText.includes(query) ||
     bodyText.includes(value) ||
-    !isCacheable(response, now)
+    !servedFromCache(response)
   ) {
     return undefined;
   }
@@ -135,7 +134,7 @@ async function discover(request: HttpRequest, sdk: ScanSdk): Promise<Discovery |
     const params = discoveredParams(request, probe.response, bodyText, name, value);
     const cached = params.length
       ? undefined
-      : cachedQueryEcho(request, probe.response, bodyText, value, sdk.hooks.now());
+      : cachedQueryEcho(request, probe.response, bodyText, value);
     return {
       input: probe,
       params: cached ? [cached] : params,
