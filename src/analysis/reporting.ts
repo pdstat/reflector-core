@@ -1273,6 +1273,17 @@ function attributeEndPayload(input: ReflectionInput): PayloadMatch | undefined {
   };
 }
 
+// A new tag where one can be opened: it runs whatever the element, and a <meta> takes no focus.
+function quotedAttributePayload(context: string, chars: string[]): string | undefined {
+  if (!hasQuoteChar(chars)) {
+    return undefined;
+  }
+  const quote = breakingQuote(context, chars);
+  return hasLtChar(chars) && chars.includes(GREATER_THAN)
+    ? `${quote}><img src=x onerror=alert(1)>`
+    : quotedBreakoutPayload(quote);
+}
+
 function attributePayload({
   canonical,
   context,
@@ -1282,8 +1293,7 @@ function attributePayload({
     return { payload: `data:text/html,<script>alert(1)</script>` };
   }
   if (canonical === CONTEXT.ATTRIBUTE_IN_QUOTE) {
-    const quote = breakingQuote(context, chars);
-    return { payload: hasQuoteChar(chars) ? quotedBreakoutPayload(quote) : undefined };
+    return { payload: quotedAttributePayload(context, chars) };
   }
   if (canonical === CONTEXT.ATTRIBUTE) {
     return { payload: unquotedBreakoutPayload(chars) };

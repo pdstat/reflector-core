@@ -13,6 +13,7 @@
   "js-response-dquote-string-raw-lt": 1,
   "json-body-to-js-string": 1,
   "json-structure-error-string": 1,
+  "meta-refresh": 4,
   "nested-json-in-js-string": 12,
   "quoted-attr-raw-lt": 3,
   "redirect-scheme": 1,
