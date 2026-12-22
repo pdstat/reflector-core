@@ -116,8 +116,9 @@ server (vuln-reflector), before release, with Reflector++ linked to this clone's
 
 ## Releasing
 
-1. A PR sets the new `version` in `package.json` (0.x: a minor for an API change, a patch
-   otherwise); merge it.
+1. A PR sets the new `version` in `package.json`: a major for a breaking change to an
+   entry point or the REFLECTOR_DATA schema, a minor for an addition or a detection change, a
+   patch otherwise (docs/adr/0026). Merge it.
 2. On the merged `main`, tag and push: `git tag -a vX.Y.Z -m X.Y.Z && git push origin vX.Y.Z`.
 3. `.github/workflows/release.yml` checks the tag against `package.json`, runs the checks and
    publishes with provenance. npm trusts that workflow (trusted publishing): there is no npm

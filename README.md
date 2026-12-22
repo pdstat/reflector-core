@@ -13,8 +13,10 @@ options and the hooks for logging, yielding, randomness and the clock.
 npm install @pdstat/reflector-core
 ```
 
-The package is ES modules compiled to JavaScript, with type declarations. Before 1.0.0 a minor
-version may change the API: pin an exact version.
+The package is ES modules compiled to JavaScript, with type declarations. It follows
+semantic versioning over its entry points: this root, `./testing`, `./testing/contract`,
+`./testing/setup` and `./contracts/reflector-data.schema.json`. No other path can be imported
+(`docs/adr/0026-public-entry-points.md`).
 
 ## Use
 
@@ -82,9 +84,6 @@ extensions: DEFAULT_EXTENSIONS.filter((extension) => extension.id !== "responseH
 runs one scan with nothing sent to a network. `CONTRIBUTING.md` walks through a complete contributed
 check and its test. `./testing/setup` is a Vitest setup file that checks every REFLECTOR_DATA block
 your tests build, and `./testing/contract` checks one; both need `ajv`.
-
-Modules can also be imported by path until 1.0.0, which removes that
-(`docs/adr/0026-public-entry-points.md`).
 
 ## Development
 

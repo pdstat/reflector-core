@@ -18,12 +18,12 @@ for `src/`, `tests/fakes/`, `tests/replay/replayHarness.ts` and `tests/contracts
 npm publishes `dist/` and `contracts/reflector-data.schema.json`. A host's Vitest loads
 `@pdstat/reflector-core/testing/setup` to check every REFLECTOR_DATA block its tests
 build (docs/adr/0011); it needs `ajv`, an optional peer dependency.
-`exports` names the entry points (docs/adr/0026) and, until 1.0.0, the deep paths.
+`exports` names the entry points (docs/adr/0026).
 Each `imports` entry has three targets: the custom condition `reflector-core-source` points at
 the `.ts` file, `types` and `default` at `dist/`. tsc (`customConditions`), Vitest
 (`ssr.resolve.conditions`) and esbuild in `scripts/check-engine.ts` (`conditions`) set it.
 `scripts/check-package.ts`, run in CI after the build, checks what npm would pack and imports
-every built module by the package's name.
+each entry point by the package's name and every built module by its file.
 
 A tag `vX.Y.Z` that matches `package.json` runs `.github/workflows/release.yml`, which tests,
 builds, checks the package and runs `npm publish` with provenance.
@@ -32,8 +32,8 @@ npm trusts that workflow (trusted publishing), so no npm token is stored in the 
 ## Alternatives considered
 
 - Publish the `.ts` source: no build step, but plain Node cannot load it.
-- A bundler (tsup, Rollup): one file per entry, but the deep paths would need an entry each, and
-  tsc already emits the same module graph.
+- A bundler (tsup, Rollup): one file per entry, but another tool to configure, and tsc
+  already emits what a host needs.
 - A TypeScript path alias in place of the condition: the mapping would be repeated in each tool
   (docs/adr/0016).
 

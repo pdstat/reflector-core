@@ -22,7 +22,7 @@ The public API is four entry points:
 - `./testing/setup`: a Vitest setup file that checks every block a host's tests build.
 
 `./contracts/*` serves the schema file. `tests/publicApi.test.ts` lists the values the first two
-export. The deep paths (`./*`, `./testing/*`) stay until 1.0.0, which removes them.
+export. No other path of the package can be imported.
 
 `examples/` holds extensions written against the entry points only. They are tested here and not
 published; `CONTRIBUTING.md` explains them.
@@ -36,5 +36,6 @@ published; `CONTRIBUTING.md` explains them.
 
 ## Consequences
 
-Hosts update their imports before 1.0.0. Tests of engine internals can only live in this repo. After
-1.0.0, removing or changing an exported name is a major version.
+Tests of engine internals can only live in this repo. Removing or changing an exported name is a major
+version, as is a new version of the REFLECTOR_DATA schema. What a scan detects is not part of the
+API: a minor or patch version may find more, or grade it differently.
