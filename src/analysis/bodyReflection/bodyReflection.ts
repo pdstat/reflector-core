@@ -177,7 +177,29 @@ function placedIn(
   const isPlaced = found.matches.every(
     ([start, end]) => reportedBody.slice(start, end) === readBody.slice(start, end),
   );
-  return isPlaced ? found : withProbeEvidence(found, read);
+  if (isPlaced) {
+    return found;
+  }
+  const texts = found.matches.map(([start, end]) => readBody.slice(start, end));
+  const moved = inOrder(reportedBody, texts);
+  return moved ? { ...found, matches: moved } : withProbeEvidence(found, read);
+}
+
+// Where `texts` stand in `body`, one after the other; undefined unless each is there and the
+// last is the last copy: a value of its own, not one the swap put there.
+function inOrder(body: string, texts: string[]): Array<[number, number]> | undefined {
+  const matches: Array<[number, number]> = [];
+  let from = 0;
+  for (const text of texts) {
+    const start = body.indexOf(text, from);
+    if (start === -1) {
+      return undefined;
+    }
+    from = start + text.length;
+    matches.push([start, from]);
+  }
+  const last = texts.at(-1);
+  return last !== undefined && !body.includes(last, from) ? matches : undefined;
 }
 
 function paramId(param: RequestParameter): string {
