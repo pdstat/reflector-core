@@ -96,11 +96,10 @@ enricher that throws, or changes the count, is recorded and its output dropped, 
 kept. Abort is not an error: it still aborts the whole scan.
 
 **Public entry.** The package root, `@pdstat/reflector-core`, exports `createEngine`, the result
-and extension types, `DEFAULT_EXTENSIONS` and the helpers extensions use. Deep imports keep
-working through 0.x; at 1.0 `exports` keeps only the root, `./testing/*` and `./contracts/*`.
+and extension types, `DEFAULT_EXTENSIONS` and the helpers extensions use. Modules cannot be
+imported by path (docs/adr/0026).
 
-During 0.x the signatures above may change as the built-ins move onto them; they are fixed at
-1.0.
+From 1.0.0 the signatures above follow semantic versioning.
 
 ## Alternatives considered
 

@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
-// Run after `pnpm build`: the files npm would publish, and that Node loads each built module
-// by the package's own name, without the source condition the repo's tools use.
+// Run after `pnpm build`: the files npm would publish, and that Node loads each entry
+// point by the package's own name, and each built module, without the repo's source condition.
 
 const PACKAGE = "@pdstat/reflector-core";
 const ROOT_FILES = new Set([
@@ -38,17 +40,6 @@ function packedFiles(): string[] {
   return packed.files.map((file) => file.path);
 }
 
-function specifierOf(path: string): string | undefined {
-  const name = path.slice(0, -MODULE_SUFFIX.length);
-  if (path.startsWith(SOURCE_PREFIX)) {
-    return `${PACKAGE}/${name.slice(SOURCE_PREFIX.length)}`;
-  }
-  if (path.startsWith(TESTING_PREFIX)) {
-    return `${PACKAGE}/testing/${name.slice(TESTING_PREFIX.length)}`;
-  }
-  return undefined;
-}
-
 function layoutProblems(files: string[]): string[] {
   const problems: string[] = [];
   const published = new Set(files);
@@ -67,35 +58,71 @@ function layoutProblems(files: string[]): string[] {
   return problems;
 }
 
+async function loadProblem(specifier: string): Promise<string | undefined> {
+  try {
+    await import(specifier);
+    return undefined;
+  } catch (error) {
+    return `${specifier}: ${String(error)}`;
+  }
+}
+
 async function importProblems(files: string[]): Promise<string[]> {
-  const problems: string[] = [];
   const modules = files.filter((path) => path.endsWith(MODULE_SUFFIX) && !VITEST_ONLY.has(path));
   if (modules.length === 0) {
     return ["no built module is published: run pnpm build first"];
   }
-  const specifiers = [...ENTRY_POINTS];
-  for (const path of modules) {
-    const specifier = specifierOf(path);
-    if (specifier === undefined) {
-      problems.push(`${path} is not reachable through the package's exports`);
-    } else {
-      specifiers.push(specifier);
-    }
-  }
-  for (const specifier of specifiers) {
-    try {
-      await import(specifier);
-    } catch (error) {
-      problems.push(`${specifier}: ${String(error)}`);
+  const problems: string[] = [];
+  for (const specifier of [
+    ...ENTRY_POINTS,
+    ...modules.map((path) => pathToFileURL(resolve(path)).href),
+  ]) {
+    const problem = await loadProblem(specifier);
+    if (problem !== undefined) {
+      problems.push(problem);
     }
   }
   return problems;
 }
 
+// A module's own path must stay out of reach, or every module is public API.
+function reachableModules(files: string[]): string[] {
+  const specifiers = files
+    .filter((path) => path.endsWith(MODULE_SUFFIX))
+    .flatMap((path) => deepSpecifiers(path.slice(0, -MODULE_SUFFIX.length)));
+  return [...new Set(specifiers)]
+    .filter((specifier) => !ENTRY_POINTS.includes(specifier) && isExported(specifier))
+    .map((specifier) => `${specifier} can be imported, but is not an entry point`);
+}
+
+// The paths a wildcard in `exports` would give a built module.
+function deepSpecifiers(name: string): string[] {
+  return [
+    `${PACKAGE}/${name}`,
+    `${PACKAGE}/${name.replace(SOURCE_PREFIX, "")}`,
+    `${PACKAGE}/${name.replace(TESTING_PREFIX, "testing/")}`,
+  ];
+}
+
+function isExported(specifier: string): boolean {
+  try {
+    import.meta.resolve(specifier);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const files = packedFiles();
-const problems = [...layoutProblems(files), ...(await importProblems(files))];
+const problems = [
+  ...layoutProblems(files),
+  ...reachableModules(files),
+  ...(await importProblems(files)),
+];
 if (problems.length > 0) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
-console.log(`ok: ${String(files.length)} files packed; every built module loads by package name`);
+console.log(
+  `ok: ${String(files.length)} files packed; every built module loads, only entry points by name`,
+);
