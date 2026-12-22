@@ -14,7 +14,7 @@ import { CODEC_IDS, type Codec } from "#core/codec";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 
 import { prettyPrintContext, toCanonical, CONTEXT, isTemplateElement } from "#analysis/contextMap";
-import { attributeValueBreakout, hasScriptTagEscape } from "#analysis/scoring";
+import { attributeValueBreakout, hasCommentBreakout, hasScriptTagEscape } from "#analysis/scoring";
 import { arrivesAs, isAngularSink, jsSinkSeverity } from "#analysis/jsSink";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { CAIDO_CAPABILITIES, type TransportCapabilities } from "#core/transport";
@@ -490,7 +490,9 @@ function markupAssessment({ canonical, context, chars }: ReflectionInput): strin
     return tagInjectionAssessment(context, chars);
   }
   if (canonical === CONTEXT.HTML_COMMENT) {
-    return "HTML comment reflection";
+    return hasCommentBreakout(chars)
+      ? "HTML comment escape via `-->` + tag injection"
+      : "HTML comment reflection";
   }
   return undefined;
 }
@@ -1261,6 +1263,9 @@ function markupPayload({ canonical, context, chars }: ReflectionInput): PayloadM
   if (canonical === CONTEXT.HTML) {
     const closeTag = canCloseTemplate(context, chars) ? "</template>" : "";
     return { payload: hasLt ? `${closeTag}<img src=x onerror=alert(1)>` : undefined };
+  }
+  if (canonical === CONTEXT.HTML_COMMENT) {
+    return { payload: hasCommentBreakout(chars) ? `--><img src=x onerror=alert(1)>` : undefined };
   }
   return undefined;
 }
