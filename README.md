@@ -55,9 +55,15 @@ malformed, repeated, or plain but not built in (`docs/adr/0025-extension-api.md`
   `responseBody`, `ssti` (which reads the first two when present), `inputSources` and `cacheHeaders`.
 - Severity rules (`src/core/enricher.ts`): a tier for a confirmed reflection. The highest of
   the checks' and the rules' is kept, so a rule can raise a finding, never lower it.
+- Gadget rules (`src/core/enricher.ts`): a gadget for a confirmed reflection the engine's own
+  rules give none, `owner/name` for a contributed one.
 - Enrichers (`src/core/enricher.ts`): passes over the reflections after the severity rules, in
   list order, that may change their fields but not their number. The engine's own are
   `delivery`, `cacheability`, `jsonp` and `gadgets`, so each reflection comes with its `gadget`.
+
+A contributed check's reflections use the engine's context labels or its own `owner/name`, with
+an optional `assessment` for the report and `extra`, JSON data by extension id. One that breaks
+the REFLECTOR_DATA contract is dropped and recorded in `result.errors`.
 
 Every kind but codecs can declare `options`, with defaults, and `createState()`. The host sets
 options by id, `extensionOptions: { "acme/graphql": { depth: 2 } }`, and the extension reads them

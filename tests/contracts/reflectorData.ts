@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import { toCanonical } from "#analysis/contextMap";
+import { isContributedName } from "#core/contributed";
 
 import { contractsDir } from "./contractsDir.js";
 
@@ -23,7 +24,7 @@ export function reflectorDataProblems(data: unknown): string[] {
     );
   }
   return (data as Array<{ context: string }>)
-    .filter((entry) => toCanonical(entry.context) === undefined)
+    .filter(({ context }) => !isContributedName(context) && toCanonical(context) === undefined)
     .map((entry) => `context "${entry.context}" maps to no canonical context`);
 }
 

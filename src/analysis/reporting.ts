@@ -1,3 +1,5 @@
+import { UPSTREAM_GADGET } from "#analysis/gadgets";
+import { isContributedName } from "#core/contributed";
 import {
   SOURCE,
   type AnalyzedReflectedParameter,
@@ -636,14 +638,19 @@ const HEX_RADIX = 16;
 const UNICODE_ESCAPE_DIGITS = 4;
 const CONTROL_NAMES: Record<string, string> = { "\t": "\\t", "\n": "\\n", "\r": "\\r" };
 
+// A backtick is fenced by two.
+function inlineCode(text: string): string {
+  return text.includes(BACKTICK) ? `\`\` ${text} \`\`` : `\`${text}\``;
+}
+
 // Code in a table cell: a control char written as its JS escape (a backslash in the form is
-// shown as is), "|" escaped, a backtick fenced by two.
+// shown as is), "|" escaped.
 function tableCode(raw: string): string {
   const text = raw
     // eslint-disable-next-line no-control-regex -- control chars are what is made visible
     .replace(/[\u0000-\u001f]/g, (char) => CONTROL_NAMES[char] ?? jsUnicodeEscape(char))
     .replace(/\|/g, "\\|");
-  return text.includes(BACKTICK) ? `\`\` ${text} \`\`` : `\`${text}\``;
+  return inlineCode(text);
 }
 
 function variantsTable(variants: Variants): string {
@@ -1528,10 +1535,23 @@ function shownTestPayload(
   );
 }
 
+// What a contributed extension says of its own context, on one line to stay in the quote.
+function contributedAssessment(param: AnalyzedReflectedParameter): string | undefined {
+  return isContributedName(param.context) ? param.assessment?.replace(/\s+/g, " ") : undefined;
+}
+
+function extraLines(param: AnalyzedReflectedParameter): string {
+  return Object.entries(param.extra ?? {})
+    .map(([owner, value]) => `\n**${owner}:** ${inlineCode(JSON.stringify(value))}\n`)
+    .join("");
+}
+
 function assessmentQuote(param: AnalyzedReflectedParameter): string {
   const trapped = jsTrapReport(param);
   const assessment =
-    trapped?.assessment ?? generateAssessment(reflectionInput(param)) + pathRedirectNote(param);
+    trapped?.assessment ??
+    contributedAssessment(param) ??
+    generateAssessment(reflectionInput(param)) + pathRedirectNote(param);
   const shownPayload = shownTestPayload(param, trapped);
   const quoteParts = [assessment];
   const lead = param.probedAfterValue ?? "";
@@ -1607,13 +1627,13 @@ function exploitNotes(
       `> The server reflects the value only when it starts as the original does: the probes ` +
       `that confirmed it kept \`${param.probedAfterValue}\` in front, and so must a payload.\n`;
   }
-  if (param.gadget === "header-source") {
+  if (param.gadget === UPSTREAM_GADGET.headerSource) {
     out +=
       `> A victim's browser does not send a chosen value in this request header: ` +
       `exploiting it needs a cache or another way to set the header${uncappedNote(param)}.\n`;
   }
   out += rawQueryCacheNote(param, capabilities);
-  if (param.gadget === "cache-poison-candidate" && !param.rawQueryCache) {
+  if (param.gadget === UPSTREAM_GADGET.cachePoison && !param.rawQueryCache) {
     const from = param.source === SOURCE.Cookie ? "a cookie" : "a request header";
     out +=
       `> The response is cacheable and the value comes from ${from} not listed in \`Vary\`: ` +
@@ -1621,7 +1641,7 @@ function exploitNotes(
       `${uncappedNote(param)}.\n`;
   }
   out += corsNote(param);
-  if (param.gadget === "unverified-jwt") {
+  if (param.gadget === UPSTREAM_GADGET.unverifiedJwt) {
     out +=
       `> A claim changed without re-signing the token was reflected: the server does not ` +
       `verify the JWT's signature.\n`;
@@ -1670,6 +1690,7 @@ export function generateReport(
     reportHeading(param) +
     otherContextsLine(param) +
     reflectedDetails(param) +
+    extraLines(param) +
     assessmentQuote(param) +
     exploitNotes(param, capabilities) +
     evidenceSection(param, responseBody)
@@ -1741,6 +1762,23 @@ function reportedChars(param: AnalyzedReflectedParameter): string[] {
   return (param.aggressive ?? []).filter((char) => char.length > 0);
 }
 
+// The fields an entry carries only when they say something.
+function optionalData({
+  variants,
+  cspBypassFor,
+  serverDecodes,
+  rawQueryCache,
+  extra = {},
+}: AnalyzedReflectedParameter) {
+  return {
+    ...(variants ? { variants } : {}),
+    ...(cspBypassFor ? { cspBypassFor } : {}),
+    ...(serverDecodes ? { serverDecodes: serverDecodes.id } : {}),
+    ...(rawQueryCache ? { rawQueryCache } : {}),
+    ...(Object.keys(extra).length > 0 ? { extra } : {}),
+  };
+}
+
 export function buildStructuredDataBlock(params: AnalyzedReflectedParameter[]): string {
   const data = params.map((reflected) => ({
     param: reflected.name,
@@ -1753,12 +1791,11 @@ export function buildStructuredDataBlock(params: AnalyzedReflectedParameter[]): 
     reflections: reflectionCount(reflected),
     gadget: !!reflected.gadget,
     ...(reflected.gadget ? { gadgetType: reflected.gadget } : {}),
-    ...(reflected.variants ? { variants: reflected.variants } : {}),
-    ...(reflected.cspBypassFor ? { cspBypassFor: reflected.cspBypassFor } : {}),
-    ...(reflected.serverDecodes ? { serverDecodes: reflected.serverDecodes.id } : {}),
-    ...(reflected.rawQueryCache ? { rawQueryCache: reflected.rawQueryCache } : {}),
+    ...optionalData(reflected),
   }));
-  return `<!-- REFLECTOR_DATA\n${JSON.stringify(data)}\n-->`;
+  // A "-->" in a string would end the comment: escaped, the JSON still parses to the same.
+  const json = JSON.stringify(data).replace(/--(!?)>/g, "--$1\\u003e");
+  return `<!-- REFLECTOR_DATA\n${json}\n-->`;
 }
 
 function isOpenRedirectPosition(pos: RedirectPosition | undefined): boolean {

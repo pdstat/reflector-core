@@ -4,6 +4,7 @@ import { gadgetFor } from "#analysis/gadgets";
 import { isJsonpCallback, registerJsonp } from "#analysis/jsonp";
 import { scanSdkOf } from "#core/check";
 import type { Enricher } from "#core/enricher";
+import { contributedGadgets } from "#core/enricherRunner";
 
 /** Request-header findings scored by what a victim's browser can be made to send. */
 const DELIVERY_ENRICHER: Enricher = {
@@ -43,11 +44,13 @@ const GADGETS_ENRICHER: Enricher = {
   kind: "enricher",
   id: "gadgets",
   label: "gadgets",
-  enrich: (reflections) =>
-    reflections.map((param) => {
-      const gadget = gadgetFor(param);
+  enrich: (reflections, ctx) => {
+    const contributedGadget = contributedGadgets({ exchange: ctx.exchange, sdk: scanSdkOf(ctx) });
+    return reflections.map((param) => {
+      const gadget = gadgetFor(param) ?? (param.confirmed ? contributedGadget(param) : undefined);
       return gadget === undefined ? param : { ...param, gadget };
-    }),
+    });
+  },
 };
 
 /** The engine's own enrichers, in the order they run. */

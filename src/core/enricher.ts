@@ -1,7 +1,7 @@
 import type { Configurable } from "#core/extensionSettings";
 import type { EngineHooks } from "#core/hooks";
 import type { Exchange } from "#core/http";
-import type { AnalyzedReflectedParameter, SeverityTier } from "#core/types";
+import type { AnalyzedReflectedParameter, GadgetType, SeverityTier } from "#core/types";
 
 /** What an enricher or severity rule reads during one scan; it cannot probe. */
 export interface EnricherContext<O = unknown, S = unknown> {
@@ -37,4 +37,17 @@ export interface SeverityRule<O = unknown, S = unknown> extends Configurable<O, 
     reflection: AnalyzedReflectedParameter,
     ctx: EnricherContext<O, S>,
   ): SeverityTier | undefined;
+}
+
+/**
+ * A gadget for a confirmed reflection the engine's own rules give none, or nothing
+ * (docs/adr/0025). The first rule in the list that names one wins.
+ */
+export interface GadgetRule<O = unknown, S = unknown> extends Configurable<O, S> {
+  readonly kind: "gadgetRule";
+  readonly label: string;
+  gadget(
+    reflection: AnalyzedReflectedParameter,
+    ctx: EnricherContext<O, S>,
+  ): GadgetType | undefined;
 }
