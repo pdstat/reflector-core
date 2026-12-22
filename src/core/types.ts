@@ -1,4 +1,5 @@
 import type { Codec } from "#core/codec";
+import type { ContributedName } from "#core/contributed";
 import type { ValueForm } from "#core/inputSource";
 
 export type RawQueryCache = "unkeyed" | "decoded-key" | "raw-key";
@@ -33,11 +34,8 @@ export const SOURCE = {
   BodyB64: "BodyB64",
 } as const satisfies { [Name in ParamSource]: Name };
 
-/** A contributed input source's name for its params, "owner/name" (docs/adr/0025). */
-export type ContributedSource = `${string}/${string}`;
-
 /** The `source` of a param: one of the engine's own, or a contributed input source's. */
-export type SourceName = ParamSource | ContributedSource;
+export type SourceName = ParamSource | ContributedName;
 
 // A form a char got through in: the text sent, its catalogue name (analysis/transforms.ts), and
 // the layer that turned it back into the char. "server": the response holds the raw char.
@@ -55,47 +53,54 @@ export type SeverityTier = "critical" | "high" | "medium" | "low" | "info";
 export type JsTrap = "'" | '"' | "`" | "comment";
 
 // Gadget catalogue (docs/reflection-gap-plan.md). Add a type only when a rule produces it.
-export type GadgetType =
-  | "name-control"
-  | "inert-script-block"
-  | "external-resource-host"
-  | "sink-fed-string"
-  | "template-delimiter"
-  | "library-data-attr"
-  | "template-error"
-  | "charset-control"
-  | "content-type-param"
-  | "header-source"
-  | "content-disposition"
-  | "rfd"
-  | "link-header"
-  | "sw-scope"
-  | "isolation-weaken"
-  | "clear-site-data"
-  | "cache-control"
-  | "sourcemap"
-  | "timing-allow-origin"
-  | "cors-allow-list"
-  | "unverified-jwt"
-  | "no-charset"
-  | "referrer-policy"
-  | "meta-csp"
-  | "cache-poison-candidate"
-  | "sse-injection"
-  | "jsonp-callback"
-  | "target-control"
-  | "rel-control"
-  | "nonce-reflect"
-  | "sri-control"
-  | "iframe-policy"
-  | "form-control"
-  | "invoker-control"
-  | "accesskey-control"
-  | "csp-report-only"
-  | "connection-allowlist"
-  | "content-encoding"
-  | "nosniff-control"
-  | "speculation-rules";
+export const GADGET_TYPES = [
+  "name-control",
+  "inert-script-block",
+  "external-resource-host",
+  "sink-fed-string",
+  "template-delimiter",
+  "library-data-attr",
+  "template-error",
+  "charset-control",
+  "content-type-param",
+  "header-source",
+  "content-disposition",
+  "rfd",
+  "link-header",
+  "sw-scope",
+  "isolation-weaken",
+  "clear-site-data",
+  "cache-control",
+  "sourcemap",
+  "timing-allow-origin",
+  "cors-allow-list",
+  "unverified-jwt",
+  "no-charset",
+  "referrer-policy",
+  "meta-csp",
+  "cache-poison-candidate",
+  "sse-injection",
+  "jsonp-callback",
+  "target-control",
+  "rel-control",
+  "nonce-reflect",
+  "sri-control",
+  "iframe-policy",
+  "form-control",
+  "invoker-control",
+  "accesskey-control",
+  "csp-report-only",
+  "connection-allowlist",
+  "content-encoding",
+  "nosniff-control",
+  "speculation-rules",
+] as const;
+
+/** One of the engine's own gadgets. */
+export type BuiltInGadget = (typeof GADGET_TYPES)[number];
+
+/** What a confirmed reflection is useful for: an own gadget, or a contributed "owner/name". */
+export type GadgetType = BuiltInGadget | ContributedName;
 
 // Where a client-side template probe landed and what arrived in the DOM there
 // (docs/reflection-gap-plan.md, Q6/Q8/Q21). Text and attribute values are entity-decoded,
@@ -202,6 +207,10 @@ export interface ReflectedParameter {
   jsTrap?: JsTrap;
   // How a cache in front of a raw query reflection keys the query (analysis/rawQueryCache.ts).
   rawQueryCache?: RawQueryCache;
+  // What a contributed extension says of a reflection in its own context, for the report.
+  assessment?: string;
+  // Contributed extensions' own data, JSON values by extension id, copied to REFLECTOR_DATA.
+  extra?: Record<string, unknown>;
 }
 
 export interface AnalyzedReflectedParameter extends ReflectedParameter {

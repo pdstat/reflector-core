@@ -2,14 +2,15 @@ import { BUILT_IN_CHECKS } from "#analysis/checks";
 import { BUILT_IN_ENRICHERS } from "#analysis/enrichers";
 import { allNeedsOf, type Check } from "#core/check";
 import type { Codec } from "#core/codec";
-import type { Enricher, SeverityRule } from "#core/enricher";
+import { CONTRIBUTED_ID } from "#core/contributed";
+import type { Enricher, GadgetRule, SeverityRule } from "#core/enricher";
 import type { InputSource } from "#core/inputSource";
 import { REQUEST_SOURCES } from "#utils/requestSources";
 import { SERVER_DECODINGS } from "#utils/serverDecodings";
 import { WRAPPINGS } from "#utils/wrapped";
 
 /** What an engine is extended with (docs/adr/0025). */
-export type Extension = Codec | InputSource | Check | SeverityRule | Enricher;
+export type Extension = Codec | InputSource | Check | SeverityRule | GadgetRule | Enricher;
 
 /** The engine's own extensions, in the order it uses them. */
 export const DEFAULT_EXTENSIONS: readonly Extension[] = Object.freeze([
@@ -21,8 +22,6 @@ export const DEFAULT_EXTENSIONS: readonly Extension[] = Object.freeze([
 ]);
 
 const PLAIN_ID = /^[a-z][A-Za-z0-9-]*$/;
-/** The form of a contributed extension's id, "owner/name". */
-export const CONTRIBUTED_ID = /^[a-z0-9][a-z0-9-]*\/[a-z][A-Za-z0-9-]*$/;
 const BUILT_IN_IDS: ReadonlySet<string> = new Set(
   DEFAULT_EXTENSIONS.map((extension) => extension.id),
 );
@@ -141,6 +140,11 @@ export function severityRulesOf(extensions: readonly Extension[]): readonly Seve
   return extensions.filter(
     (extension): extension is SeverityRule => extension.kind === "severityRule",
   );
+}
+
+/** The gadget rules among `extensions`, in their order. */
+export function gadgetRulesOf(extensions: readonly Extension[]): readonly GadgetRule[] {
+  return extensions.filter((extension): extension is GadgetRule => extension.kind === "gadgetRule");
 }
 
 /** The enrichers among `extensions`, in their order. */

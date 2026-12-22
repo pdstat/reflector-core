@@ -51,7 +51,7 @@ export function freshState(): EngineState {
 
 /** A confirmed medium reflection of `name`. */
 export function finding(name: string): AnalyzedReflectedParameter {
-  return { name, matches: [], context: "acme", severity: "medium", confirmed: true };
+  return { name, matches: [[0, 1]], context: "acme/found", severity: "medium", confirmed: true };
 }
 
 /** A contributed check. */

@@ -1,5 +1,5 @@
-import { CONTRIBUTED_ID } from "#core/extensions";
-import type { GadgetType, ParamSource, SeverityTier } from "#core/types";
+import { CONTRIBUTED_ID } from "#core/contributed";
+import { GADGET_TYPES, type ParamSource, type SeverityTier } from "#core/types";
 import { SERVER_DECODINGS } from "#utils/serverDecodings";
 
 import { reflectorDataProblems, reflectorDataSchema } from "./reflectorData";
@@ -28,49 +28,6 @@ const SEVERITIES = {
   low: true,
   info: true,
 } as const satisfies Record<SeverityTier, true>;
-
-const GADGET_TYPES = {
-  "name-control": true,
-  "inert-script-block": true,
-  "external-resource-host": true,
-  "sink-fed-string": true,
-  "template-delimiter": true,
-  "library-data-attr": true,
-  "template-error": true,
-  "charset-control": true,
-  "content-type-param": true,
-  "header-source": true,
-  "content-disposition": true,
-  rfd: true,
-  "link-header": true,
-  "sw-scope": true,
-  "isolation-weaken": true,
-  "clear-site-data": true,
-  "cache-control": true,
-  sourcemap: true,
-  "timing-allow-origin": true,
-  "cors-allow-list": true,
-  "unverified-jwt": true,
-  "no-charset": true,
-  "referrer-policy": true,
-  "meta-csp": true,
-  "cache-poison-candidate": true,
-  "sse-injection": true,
-  "jsonp-callback": true,
-  "target-control": true,
-  "rel-control": true,
-  "nonce-reflect": true,
-  "sri-control": true,
-  "iframe-policy": true,
-  "form-control": true,
-  "invoker-control": true,
-  "accesskey-control": true,
-  "csp-report-only": true,
-  "connection-allowlist": true,
-  "content-encoding": true,
-  "nosniff-control": true,
-  "speculation-rules": true,
-} as const satisfies Record<GadgetType, true>;
 
 interface SchemaProperty {
   enum?: string[];
@@ -112,11 +69,25 @@ const VALID_ENTRY = {
 };
 
 describe("the REFLECTOR_DATA schema", () => {
-  test.each([
-    ["severity", SEVERITIES],
-    ["gadgetType", GADGET_TYPES],
-  ] as const)("lists every %s the backend reports", (property, table) => {
-    expect(schemaEnum(property)).toEqual(reported(table));
+  test("lists every severity the engine reports", () => {
+    expect(schemaEnum("severity")).toEqual(reported(SEVERITIES));
+  });
+
+  test("gadgetType is one of the engine's gadgets or a contributed one", () => {
+    const [builtIn, contributed] = schemaProperty("gadgetType").anyOf ?? [];
+    expect(sorted(builtIn?.enum ?? [])).toEqual(sorted(GADGET_TYPES));
+    expect(contributed?.pattern).toBe(CONTRIBUTED_ID.source);
+  });
+
+  test("accepts a contributed context, gadget and extra data", () => {
+    const contributed = {
+      ...VALID_ENTRY,
+      context: "acme/graphql-error",
+      gadget: true,
+      gadgetType: "acme/introspection",
+      extra: { "acme/graphql": { operation: "query" } },
+    };
+    expect(reflectorDataProblems([contributed])).toEqual([]);
   });
 
   test("source is a built-in source the backend reports or a contributed one", () => {
@@ -173,7 +144,9 @@ describe("the REFLECTOR_DATA schema", () => {
     ["no reflections", { reflections: 0 }],
     ["a repeated char", { chars: ["<", "<"] }],
     ["an empty char", { chars: [""] }],
-    ["an unknown field", { extra: 1 }],
+    ["an unknown field", { other: 1 }],
+    ["extra data that is not by extension id", { extra: { graphql: 1 } }],
+    ["empty extra data", { extra: {} }],
     [
       "a variant in an unknown layer",
       { variants: { "<": [{ form: "%3C", via: "url", layer: "proxy" }] } },

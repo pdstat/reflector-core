@@ -57,7 +57,17 @@ output, after the severity rules. It may change or add fields of a reflection, n
 one: the engine compares the counts. `ctx` holds the exchange and the hooks, with no `send`: what
 probes is a check. `enrich` may return a promise. The engine's own are `delivery`,
 `cacheability`, `jsonp` and `gadgets`, the last flagging each reflection's gadget from its final
-severity. Contributed gadget rules wait for namespaced gadgets.
+severity.
+
+**GadgetRule.** `{ id, gadget(reflection, ctx) }`: a gadget or nothing, for a confirmed
+reflection the engine's own rules give none. The `gadgets` enricher runs them in list order and
+the first that names one wins.
+
+**Contributed results.** A context or gadget is one of the engine's own or `owner/name`; the
+engine never interprets a contributed one. A reflection may carry `assessment`, the report's text
+for a contributed context, and `extra`, JSON values by extension id, copied to the report and to
+REFLECTOR_DATA. The engine checks what contributed checks and enrichers return against that
+contract; its own are held to it by the contract tests (ADR-0011).
 
 **InputSource.** `{ id, sources, enumerate(spec, ctx), inject(spec, param, value) }`: it finds
 params and puts a probe value back. A param's `source` is one of the names in `sources`, each
@@ -80,7 +90,8 @@ delivery cap.
 
 **Failures.** `ScanResult` carries `errors: { extension, stage, message }[]`, complete or
 aborted. A check or source that throws is recorded and the scan goes on without it, a severity
-rule that throws or returns no tier is not asked again in that scan, and an
+rule that throws or returns no tier, or a gadget rule that returns no gadget, is not asked again
+in that scan. A contributed check's reflection that breaks the contract is dropped alone; an
 enricher that throws, or changes the count, is recorded and its output dropped, the reflections
 kept. Abort is not an error: it still aborts the whole scan.
 

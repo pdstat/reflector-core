@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:reflector-plus-plus:reflector-data:v1",
+  "$id": "urn:reflector-plus-plus:reflector-data:v2",
   "title": "REFLECTOR_DATA",
-  "description": "The JSON array in the <!-- REFLECTOR_DATA ... --> block of each Reflector++ finding: one entry per reflected parameter and context. Version 1: a change that breaks a reader gets a new $id version (docs/adr/0011-contract-tests.md).",
+  "description": "The JSON array in the <!-- REFLECTOR_DATA ... --> block of each Reflector++ finding: one entry per reflected parameter and context. Version 2: a change that breaks a reader gets a new $id version (docs/adr/0011-contract-tests.md).",
   "type": "array",
   "minItems": 1,
   "items": { "$ref": "#/$defs/entry" },
@@ -49,7 +49,7 @@
         "context": {
           "type": "string",
           "minLength": 1,
-          "description": "A context label; every label maps to a canonical context in packages/backend/src/analysis/contextMap.ts."
+          "description": "A context label: one of the engine's own, which maps to a canonical context in src/analysis/contextMap.ts, or a contributed \"owner/name\"."
         },
         "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
         "confirmed": {
@@ -65,48 +65,54 @@
         "reflections": { "type": "integer", "minimum": 1 },
         "gadget": { "type": "boolean" },
         "gadgetType": {
-          "enum": [
-            "name-control",
-            "inert-script-block",
-            "external-resource-host",
-            "sink-fed-string",
-            "template-delimiter",
-            "library-data-attr",
-            "template-error",
-            "charset-control",
-            "content-type-param",
-            "header-source",
-            "content-disposition",
-            "rfd",
-            "link-header",
-            "sw-scope",
-            "isolation-weaken",
-            "clear-site-data",
-            "cache-control",
-            "sourcemap",
-            "timing-allow-origin",
-            "cors-allow-list",
-            "unverified-jwt",
-            "no-charset",
-            "referrer-policy",
-            "meta-csp",
-            "cache-poison-candidate",
-            "sse-injection",
-            "jsonp-callback",
-            "target-control",
-            "rel-control",
-            "nonce-reflect",
-            "sri-control",
-            "iframe-policy",
-            "form-control",
-            "invoker-control",
-            "accesskey-control",
-            "csp-report-only",
-            "connection-allowlist",
-            "content-encoding",
-            "nosniff-control",
-            "speculation-rules"
-          ]
+          "anyOf": [
+            {
+              "enum": [
+                "name-control",
+                "inert-script-block",
+                "external-resource-host",
+                "sink-fed-string",
+                "template-delimiter",
+                "library-data-attr",
+                "template-error",
+                "charset-control",
+                "content-type-param",
+                "header-source",
+                "content-disposition",
+                "rfd",
+                "link-header",
+                "sw-scope",
+                "isolation-weaken",
+                "clear-site-data",
+                "cache-control",
+                "sourcemap",
+                "timing-allow-origin",
+                "cors-allow-list",
+                "unverified-jwt",
+                "no-charset",
+                "referrer-policy",
+                "meta-csp",
+                "cache-poison-candidate",
+                "sse-injection",
+                "jsonp-callback",
+                "target-control",
+                "rel-control",
+                "nonce-reflect",
+                "sri-control",
+                "iframe-policy",
+                "form-control",
+                "invoker-control",
+                "accesskey-control",
+                "csp-report-only",
+                "connection-allowlist",
+                "content-encoding",
+                "nosniff-control",
+                "speculation-rules"
+              ]
+            },
+            { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\/[a-z][A-Za-z0-9-]*$" }
+          ],
+          "description": "One of the engine's own gadgets, or a contributed \"owner/name\"."
         },
         "variants": {
           "type": "object",
@@ -145,6 +151,12 @@
         "rawQueryCache": {
           "enum": ["unkeyed", "decoded-key", "raw-key"],
           "description": "How a cache in front of an undecoded raw query reflection keys the query."
+        },
+        "extra": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]*\\/[a-z][A-Za-z0-9-]*$" },
+          "description": "Contributed extensions' own data, any JSON value by extension id."
         }
       },
       "allOf": [

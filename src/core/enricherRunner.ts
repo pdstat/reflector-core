@@ -1,10 +1,17 @@
 import { bindScanSdk } from "#core/check";
 import { recordExtensionError } from "#core/checkRunner";
-import type { Enricher, EnricherContext, SeverityRule } from "#core/enricher";
+import type { Enricher, EnricherContext, GadgetRule, SeverityRule } from "#core/enricher";
 import { optionsOf, stateOf, type Configurable } from "#core/extensionSettings";
 import type { Exchange } from "#core/http";
 import type { ScanSdk } from "#core/scan";
-import { SEVERITY_ORDER, type AnalyzedReflectedParameter, type SeverityTier } from "#core/types";
+import { isContributedName } from "#core/contributed";
+import { isGadgetType, isSeverityTier, reflectionProblem } from "#core/reflectionProblems";
+import {
+  SEVERITY_ORDER,
+  type AnalyzedReflectedParameter,
+  type GadgetType,
+  type SeverityTier,
+} from "#core/types";
 
 type Found = AnalyzedReflectedParameter[];
 
@@ -26,10 +33,6 @@ function contextFor(run: EnrichmentRun, extension: Configurable<unknown, unknown
   return ctx;
 }
 
-function isTier(value: unknown): value is SeverityTier {
-  return typeof value === "string" && Object.hasOwn(SEVERITY_ORDER, value);
-}
-
 // The rule's tier for `reflection`; it throws on a value that is not a tier.
 function ruleTier(
   rule: SeverityRule,
@@ -37,7 +40,7 @@ function ruleTier(
   ctx: EnricherContext,
 ): SeverityTier | undefined {
   const tier: unknown = rule.severity(reflection, ctx);
-  if (tier === undefined || isTier(tier)) {
+  if (tier === undefined || isSeverityTier(tier)) {
     return tier;
   }
   throw new TypeError(`returned ${JSON.stringify(tier)}, not a severity tier`);
@@ -73,18 +76,69 @@ export function applySeverityRules(
   });
 }
 
+function ruleGadget(
+  rule: GadgetRule,
+  reflection: AnalyzedReflectedParameter,
+  ctx: EnricherContext,
+): GadgetType | undefined {
+  const gadget: unknown = rule.gadget(reflection, ctx);
+  if (gadget === undefined || isGadgetType(gadget)) {
+    return gadget;
+  }
+  throw new TypeError(`returned ${JSON.stringify(gadget)}, not a gadget`);
+}
+
+/**
+ * The gadget contributed rules give a reflection: the first rule's that names one. A rule that
+ * throws or returns something else is recorded and not asked again by the returned function.
+ */
+export function contributedGadgets(
+  run: EnrichmentRun,
+): (reflection: AnalyzedReflectedParameter) => GadgetType | undefined {
+  const working = new Set(run.sdk.gadgetRules);
+  return (reflection) => {
+    for (const rule of working) {
+      try {
+        const gadget = ruleGadget(rule, reflection, contextFor(run, rule));
+        if (gadget !== undefined) {
+          return gadget;
+        }
+      } catch (error) {
+        working.delete(rule);
+        recordExtensionError(run.sdk, rule.id, "gadget", error);
+      }
+    }
+    return undefined;
+  };
+}
+
+// The first problem a contributed enricher added; one its input already had is not its own.
+function addedProblem(before: Found, after: readonly unknown[]): string | undefined {
+  for (const [index, reflection] of after.entries()) {
+    const problem = reflectionProblem(reflection);
+    if (problem !== undefined && reflectionProblem(before[index]) === undefined) {
+      return `reflection ${String(index + 1)}: ${problem}`;
+    }
+  }
+  return undefined;
+}
+
 async function enriched(enricher: Enricher, reflections: Found, ctx: EnricherContext) {
   const out = await enricher.enrich(Object.freeze([...reflections]), ctx);
   if (!Array.isArray(out) || out.length !== reflections.length) {
     const count = Array.isArray(out) ? String(out.length) : "no array";
     throw new TypeError(`returned ${count} reflections for ${String(reflections.length)}`);
   }
+  const problem = isContributedName(enricher.id) ? addedProblem(reflections, out) : undefined;
+  if (problem !== undefined) {
+    throw new TypeError(problem);
+  }
   return out;
 }
 
 /**
- * Runs `enrichers` in order, each on the previous one's output. One that throws, or returns
- * more or fewer reflections than it was given, is recorded and its output dropped.
+ * Runs `enrichers` in order, each on the previous one's output. One that throws, changes the
+ * number of reflections or breaks one is recorded and its output dropped.
  */
 export async function runEnrichers(
   enrichers: readonly Enricher[],

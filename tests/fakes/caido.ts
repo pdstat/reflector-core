@@ -149,6 +149,7 @@ export function fakeScanSdk(
       return testEngine.extensionIds;
     },
     extensionOptions: new Map(),
+    gadgetRules: [],
     errors: [],
     hooks: standardHooks(log),
     requests: { send },

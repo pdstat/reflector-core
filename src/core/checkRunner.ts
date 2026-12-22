@@ -8,7 +8,9 @@ import {
   type ExtensionStage,
 } from "#core/check";
 import { optionsOf, stateOf } from "#core/extensionSettings";
+import { isContributedName } from "#core/contributed";
 import type { HookSdk } from "#core/hooks";
+import { reflectionProblem } from "#core/reflectionProblems";
 import type { Exchange } from "#core/http";
 import { isScanAborted, type ScanSdk } from "#core/scan";
 
@@ -73,12 +75,33 @@ function isApplicable(run: ChecksRun, check: Check, ctx: CheckContext): boolean 
   }
 }
 
+// A contributed check's result without the reflections that break the finding contract.
+function soundResult(run: ChecksRun, check: Check, result: CheckResult): CheckResult {
+  const given: unknown = result.reflections;
+  if (!Array.isArray(given)) {
+    throw new TypeError("returned no array of reflections");
+  }
+  const reflections = result.reflections.filter((reflection, index) => {
+    const problem = reflectionProblem(reflection);
+    if (problem !== undefined) {
+      const message = `reflection ${String(index + 1)} dropped: ${problem}`;
+      recordExtensionError(run.sdk, check.id, "run", message);
+    }
+    return problem === undefined;
+  });
+  return { ...result, reflections };
+}
+
 // undefined when the check does not apply or failed; an abort still aborts the scan.
 async function runCheck(run: ChecksRun, check: Check): Promise<CheckResult | undefined> {
   const needs = await neededResults(run, check);
   try {
     const ctx = contextFor(run, check, needs);
-    return isApplicable(run, check, ctx) ? await check.run(ctx) : undefined;
+    if (!isApplicable(run, check, ctx)) {
+      return undefined;
+    }
+    const result = await check.run(ctx);
+    return isContributedName(check.id) ? soundResult(run, check, result) : result;
   } catch (error) {
     if (isScanAborted(error)) {
       throw error;

@@ -49,7 +49,7 @@ export function allNeedsOf(check: Check): string[] {
 }
 
 /** Where an extension failed during a scan. */
-export type ExtensionStage = "applies" | "run" | "enumerate" | "severity" | "enrich";
+export type ExtensionStage = "applies" | "run" | "enumerate" | "severity" | "gadget" | "enrich";
 
 /** An extension that threw during a scan; the scan went on without what it would have given. */
 export interface ExtensionError {

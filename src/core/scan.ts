@@ -1,6 +1,7 @@
 import type { ExtensionError } from "#core/check";
 import type { CodecSdk } from "#core/codec";
 import type { InputSourceSdk } from "#core/inputSource";
+import type { GadgetRule } from "#core/enricher";
 import type { ExtensionSettingsSdk } from "#core/extensionSettings";
 import type { EngineHooks } from "#core/hooks";
 import type { Exchange, ProbeSpec } from "#core/http";
@@ -79,6 +80,8 @@ export interface ScanSdk extends CodecSdk, InputSourceSdk, ExtensionSettingsSdk 
   requests: { send: (spec: ProbeSpec) => Promise<Exchange> };
   capabilities: TransportCapabilities;
   scan: Scan;
+  /** The contributed gadget rules, in order. */
+  gadgetRules: readonly GadgetRule[];
   /** The extensions that threw during the scan, in the order they did. */
   errors: ExtensionError[];
 }

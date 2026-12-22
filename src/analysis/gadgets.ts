@@ -1,3 +1,4 @@
+import { isContributedName } from "#core/contributed";
 import type { AnalyzedReflectedParameter, GadgetType } from "#core/types";
 
 import { CONTEXT, toCanonical } from "#analysis/contextMap";
@@ -7,15 +8,19 @@ import { parseUrlControlLabel } from "#analysis/urlControl";
 import { sseInjection } from "#analysis/xmlSse";
 import { attributeControlGadget } from "#analysis/attributeControl";
 
+/** The gadgets set before `gadgetFor` classifies a reflection, which keeps them. */
+export const UPSTREAM_GADGET = {
+  headerSource: "header-source",
+  cachePoison: "cache-poison-candidate",
+  unverifiedJwt: "unverified-jwt",
+} as const satisfies Record<string, GadgetType>;
+
+const UPSTREAM_GADGETS: ReadonlySet<GadgetType | undefined> = new Set(
+  Object.values(UPSTREAM_GADGET),
+);
+
 function upstreamGadget(gadget: GadgetType | undefined): GadgetType | undefined {
-  if (
-    gadget === "header-source" ||
-    gadget === "cache-poison-candidate" ||
-    gadget === "unverified-jwt"
-  ) {
-    return gadget;
-  }
-  return undefined;
+  return UPSTREAM_GADGETS.has(gadget) ? gadget : undefined;
 }
 
 function anySeverityGadget(
@@ -102,10 +107,7 @@ function valueLowGadget(canonical: string, context: string): GadgetType | undefi
 // Gadget rules from docs/reflection-gap-plan.md. A gadget is a confirmed reflection that is
 // not exploitable on its own but is useful in a chain. The flag is orthogonal to severity:
 // a gadget keeps its standalone severity (often low) and reports through "Log gadget findings".
-export function gadgetFor(param: AnalyzedReflectedParameter): GadgetType | undefined {
-  if (!param.confirmed) {
-    return undefined;
-  }
+function builtInGadget(param: AnalyzedReflectedParameter): GadgetType | undefined {
   // Set upstream, at any severity: a request header a victim's browser does not send
   // (analysis/delivery.ts), the same on a cacheable response (analysis/cache.ts), and a JWT
   // claim changed without re-signing that still reflected (the body scan).
@@ -123,6 +125,14 @@ export function gadgetFor(param: AnalyzedReflectedParameter): GadgetType | undef
     headerLowGadget(canonical, param) ??
     valueLowGadget(canonical, param.context)
   );
+}
+
+/** The gadget of a confirmed reflection: the engine's own, else a contributed one it carries. */
+export function gadgetFor(param: AnalyzedReflectedParameter): GadgetType | undefined {
+  if (!param.confirmed) {
+    return undefined;
+  }
+  return builtInGadget(param) ?? (isContributedName(param.gadget) ? param.gadget : undefined);
 }
 
 // Drops low findings unless low findings are logged or the reflection is a gadget and gadget

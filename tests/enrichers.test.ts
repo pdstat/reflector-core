@@ -9,7 +9,7 @@ function reflection(
   severity: SeverityTier,
   extra: Partial<AnalyzedReflectedParameter> = {},
 ): AnalyzedReflectedParameter {
-  return { name, matches: [], context: "acme", severity, confirmed: true, ...extra };
+  return { name, matches: [[0, 1]], context: "acme/found", severity, confirmed: true, ...extra };
 }
 
 // A contributed check that finds `reflections` as they are.
@@ -99,12 +99,14 @@ describe("enrichers", () => {
   test("enrichers run in list order, each on the previous one's output", async () => {
     const result = await scanWith([
       finds(reflection("one", "low")),
-      enricher("acme/first", (found) => found.map((param) => ({ ...param, context: "first" }))),
+      enricher("acme/first", (found) =>
+        found.map((param) => ({ ...param, context: "acme/first" })),
+      ),
       enricher("acme/second", (found) =>
-        Promise.resolve(found.map((param) => ({ ...param, context: `${param.context}+second` }))),
+        Promise.resolve(found.map((param) => ({ ...param, context: `${param.context}-second` }))),
       ),
     ]);
-    expect(reflections(result).map((param) => param.context)).toEqual(["first+second"]);
+    expect(reflections(result).map((param) => param.context)).toEqual(["acme/first-second"]);
     expect(result.errors).toEqual([]);
   });
 
@@ -114,9 +116,9 @@ describe("enrichers", () => {
       enricher("acme/broken", () => Promise.reject(new Error("boom"))),
       enricher("acme/dropper", () => []),
       enricher("acme/nothing", () => undefined as unknown as AnalyzedReflectedParameter[]),
-      enricher("acme/fine", (found) => found.map((param) => ({ ...param, context: "fine" }))),
+      enricher("acme/fine", (found) => found.map((param) => ({ ...param, context: "acme/fine" }))),
     ]);
-    expect(reflections(result).map((param) => param.context)).toEqual(["fine"]);
+    expect(reflections(result).map((param) => param.context)).toEqual(["acme/fine"]);
     expect(result.errors).toEqual([
       { extension: "acme/broken", stage: "enrich", message: "boom" },
       { extension: "acme/dropper", stage: "enrich", message: "returned 0 reflections for 1" },
