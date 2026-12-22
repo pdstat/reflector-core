@@ -1,4 +1,4 @@
-import type { HttpRequest, Exchange } from "#core/http";
+import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
 import { CODEC_IDS } from "#core/codec";
 import type { ValueForm } from "#core/inputSource";
 import type { EngineHooks, HookSdk } from "#core/hooks";
@@ -158,15 +158,42 @@ export async function checkBodyReflections(
       checkOwnBaseline(input, sdk, { ...ownParam, request }, shouldLogUnconfirmed, reflectedOut),
     ),
   ]);
-  return [...shared, ...apart.flat()];
+  return [...shared.map((found) => placedIn(found, response, input.response)), ...apart.flat()];
+}
+
+// A short value swapped for a random one moves the text after it, so the matches of any param
+// may stand elsewhere in the page reported: such a finding quotes the response it was read in.
+function placedIn(
+  found: ReflectedParameter,
+  reported: HttpResponse,
+  read: HttpResponse,
+): ReflectedParameter {
+  const reportedBody = reported.getBody()?.toText() || "";
+  const readBody = read.getBody()?.toText() || "";
+  const isPlaced = found.matches.every(
+    ([start, end]) => reportedBody.slice(start, end) === readBody.slice(start, end),
+  );
+  return isPlaced ? found : withProbeEvidence(found, read);
 }
 
 function paramId(param: RequestParameter): string {
   return `${param.source}:${param.key}`;
 }
 
-// A param probed against the response its random value got, with probes sent from `request`:
-// the finding says which response, since its matches index that one, not the one reported.
+// A finding whose matches index the response its random value got, not the one reported: it
+// quotes that response.
+function withProbeEvidence(found: ReflectedParameter, response: HttpResponse): ReflectedParameter {
+  const value = found.value ?? "";
+  const body: string = response.getBody()?.toText() || "";
+  const foundAt = body.indexOf(value);
+  const around = body
+    .slice(Math.max(0, foundAt - EVIDENCE_RADIUS), foundAt + value.length + EVIDENCE_RADIUS)
+    .replace(/\s+/g, " ");
+  const evidence = `${found.name}=${value} got a ${String(response.getCode())}: ...${around}...`;
+  return { ...found, evidence };
+}
+
+// A param probed against the response its random value got, with probes sent from `request`.
 async function checkOwnBaseline(
   input: Exchange,
   sdk: ScanSdk,
@@ -179,16 +206,7 @@ async function checkOwnBaseline(
     reflectedOut,
     baseline: { request, response },
   });
-  const body: string = response.getBody()?.toText() || "";
-  const foundAt = body.indexOf(param.value ?? "");
-  const around = body
-    .slice(
-      Math.max(0, foundAt - EVIDENCE_RADIUS),
-      foundAt + (param.value ?? "").length + EVIDENCE_RADIUS,
-    )
-    .replace(/\s+/g, " ");
-  const evidence = `${param.key}=${String(param.value)} got a ${String(response.getCode())}: ...${around}...`;
-  return found.map((param) => ({ ...param, evidence }));
+  return found.map((reflected) => withProbeEvidence(reflected, response));
 }
 
 function contentTypeBaseOf(rawContentType: string | string[] | undefined): string | undefined {
