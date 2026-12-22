@@ -66,6 +66,8 @@ import { Pacer } from "#utils/pacer";
 import { isScanAborted, type ScanSdk } from "#core/scan";
 
 const LESS_THAN = "<";
+const GREATER_THAN = ">";
+const SPACE = " ";
 const CONTENT_TYPE_HEADER = "Content-Type";
 const DOUBLE_QUOTE = '"';
 const SINGLE_QUOTE = "'";
@@ -2078,6 +2080,36 @@ async function checkScriptClose(
   }
 }
 
+// An unquoted value that a ">" ends but no space does: only a new tag runs script, so whether
+// a "<" follows the ">" raw decides the payload.
+function needsTagOpenProbe({ confirmed: isConfirmed, bestContext, chars }: Verdict): boolean {
+  const isTagEnd = chars.has(GREATER_THAN) && !chars.has(SPACE) && !chars.has(LESS_THAN);
+  return isConfirmed && isTagEnd && /\(unquoted\)/i.test(bestContext);
+}
+
+async function checkTagOpen(target: ProbeTarget, verdict: Verdict): Promise<void> {
+  if (!needsTagOpenProbe(verdict)) {
+    return;
+  }
+  const { sdk, param } = target;
+  const pre = randomValue(sdk.hooks, AFFIX_LEN);
+  const suf = randomValue(sdk.hooks, AFFIX_LEN);
+  const spec = target.request.toSpec();
+  mutateParamValue(spec, param, pre + encodeForSource(param, "><") + suf, sdk);
+  sdk.hooks.log(`[Reflector++] Tag-open probe for ${param.key}`);
+  try {
+    const probe = await sdk.requests.send(spec);
+    if (probe.response.getBody()?.toText().includes(`${pre}><${suf}`)) {
+      verdict.chars.add(LESS_THAN);
+    }
+  } catch (error) {
+    if (isScanAborted(error)) {
+      throw error;
+    }
+    sdk.hooks.log(`[Reflector++] Tag-open probe error for ${param.key}: ${String(error)}`);
+  }
+}
+
 // In JSON string contexts where quote breakout is impossible (" and \ both escaped),
 // structural chars (, } ] :) are trapped and not exploitable.
 function jsonStringSealed(ctxArr: string[], successfulChars: Set<string>): boolean {
@@ -2197,6 +2229,7 @@ export async function runProbes(
   narrowJsContext(ctxArr, verdict);
   dropRefererChars(param, verdict, liveElsewhere);
   escalateVerdict(verdict, liveElsewhere);
+  await checkTagOpen(target, verdict);
   const urlHost = passiveUrlHost(param, contextInfo, readout.firstProbe, firstMarkerOf(batches));
   const scheme: Verdict & { urlHost: typeof urlHost; schemeForms?: EncodingVariant[] } = {
     ...verdict,

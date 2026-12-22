@@ -14,7 +14,7 @@ import { CODEC_IDS, type Codec } from "#core/codec";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 
 import { prettyPrintContext, toCanonical, CONTEXT, isTemplateElement } from "#analysis/contextMap";
-import { hasScriptTagEscape } from "#analysis/scoring";
+import { attributeValueBreakout, hasScriptTagEscape } from "#analysis/scoring";
 import { arrivesAs, isAngularSink, jsSinkSeverity } from "#analysis/jsSink";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { CAIDO_CAPABILITIES, type TransportCapabilities } from "#core/transport";
@@ -382,6 +382,36 @@ function scriptAssessment(input: ReflectionInput): string | undefined {
   return undefined;
 }
 
+// A srcdoc or style value that can end its attribute. Raw markup in a quoted srcdoc needs no
+// breakout: the frame renders it.
+function endsAttributeValue({ context, chars }: ReflectionInput): boolean {
+  const isFrameMarkup = /^iframe srcdoc/i.test(context) && hasLtChar(chars);
+  return attributeValueBreakout(context, chars) && (!isFrameMarkup || isUnquotedLabel(context));
+}
+
+function isUnquotedLabel(context: string): boolean {
+  return /\(unquoted\)/i.test(context);
+}
+
+function unquotedAssessment(chars: string[]): string {
+  if (chars.includes(SPACE)) {
+    return "Unquoted attribute injection";
+  }
+  return chars.includes(GREATER_THAN)
+    ? "Unquoted attribute breakout via `>`"
+    : "Unquoted attribute reflection";
+}
+
+function attributeEndAssessment(input: ReflectionInput): string | undefined {
+  if (!endsAttributeValue(input)) {
+    return undefined;
+  }
+  const { context, chars } = input;
+  return isUnquotedLabel(context)
+    ? unquotedAssessment(chars)
+    : `Attribute breakout via \`${breakingQuote(context, chars)}\``;
+}
+
 function attributeAssessment({ canonical, context, chars }: ReflectionInput): string | undefined {
   if (canonical === CONTEXT.DATA_URI) {
     if (chars.length > 0) {
@@ -396,10 +426,7 @@ function attributeAssessment({ canonical, context, chars }: ReflectionInput): st
     return "Quoted attribute reflection, no quote breakout";
   }
   if (canonical === CONTEXT.ATTRIBUTE) {
-    if (chars.includes(SPACE)) {
-      return "Unquoted attribute injection";
-    }
-    return "Unquoted attribute reflection";
+    return unquotedAssessment(chars);
   }
   if (canonical === CONTEXT.DOM_CLOBBER) {
     return "DOM clobbering potential via id/name attribute";
@@ -541,6 +568,7 @@ function generateAssessment(input: ReflectionInput): string {
     documentTypeAssessment,
     callbackAssessment,
     scriptAssessment,
+    attributeEndAssessment,
     attributeAssessment,
     namespaceAssessment,
     markupAssessment,
@@ -765,6 +793,23 @@ function jsSinkAssessment(context: string, chars: string[]): string {
   return urlSinkAssessment(sink, context, chars);
 }
 
+// A handler that needs no click: the tabindex makes any element take the focus, and the last
+// attribute takes in what follows the value.
+const FOCUS_HANDLER = "tabindex=1 autofocus onfocus=alert(1) x=";
+
+function quotedBreakoutPayload(quote: string): string {
+  return `${quote} ${FOCUS_HANDLER}${quote}`;
+}
+
+// Without a space, only a new tag written without one runs script.
+function unquotedBreakoutPayload(chars: string[]): string | undefined {
+  if (chars.includes(SPACE)) {
+    return `x ${FOCUS_HANDLER}`;
+  }
+  const canOpenTag = chars.includes(GREATER_THAN) && hasLtChar(chars);
+  return canOpenTag ? `x><svg/onload=alert(1)>` : undefined;
+}
+
 function htmlSinkPayload(context: string, chars: string[]): string | undefined {
   if (arrivesAs(chars, "<")) {
     return `<img src=x onerror=alert(1)>`;
@@ -772,8 +817,7 @@ function htmlSinkPayload(context: string, chars: string[]): string | undefined {
   if (jsSinkSeverity(context, chars) !== "high") {
     return undefined;
   }
-  const quote = arrivesAs(chars, '"') ? '"' : "'";
-  return `${quote} tabindex=1 autofocus onfocus=alert(1) x=${quote}`;
+  return quotedBreakoutPayload(arrivesAs(chars, '"') ? '"' : "'");
 }
 
 function codeSinkPayload(sink: string, context: string, chars: string[]): string | undefined {
@@ -1157,6 +1201,18 @@ function scriptPayload(input: ReflectionInput): PayloadMatch | undefined {
   return undefined;
 }
 
+function attributeEndPayload(input: ReflectionInput): PayloadMatch | undefined {
+  if (!endsAttributeValue(input)) {
+    return undefined;
+  }
+  const { context, chars } = input;
+  return {
+    payload: isUnquotedLabel(context)
+      ? unquotedBreakoutPayload(chars)
+      : quotedBreakoutPayload(breakingQuote(context, chars)),
+  };
+}
+
 function attributePayload({
   canonical,
   context,
@@ -1167,12 +1223,10 @@ function attributePayload({
   }
   if (canonical === CONTEXT.ATTRIBUTE_IN_QUOTE) {
     const quote = breakingQuote(context, chars);
-    return {
-      payload: hasQuoteChar(chars) ? `${quote} onfocus=alert(1) autofocus=${quote}` : undefined,
-    };
+    return { payload: hasQuoteChar(chars) ? quotedBreakoutPayload(quote) : undefined };
   }
   if (canonical === CONTEXT.ATTRIBUTE) {
-    return { payload: chars.includes(SPACE) ? `x onfocus=alert(1) autofocus` : undefined };
+    return { payload: unquotedBreakoutPayload(chars) };
   }
   return undefined;
 }
@@ -1245,6 +1299,7 @@ function generateTestPayload(input: ReflectionInput): string | undefined {
     templatePayload,
     documentTypePayload,
     scriptPayload,
+    attributeEndPayload,
     attributePayload,
     namespacePayload,
     markupPayload,

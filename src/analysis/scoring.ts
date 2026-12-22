@@ -151,7 +151,7 @@ function hasExpressionHole(chars: string[]): boolean {
 }
 
 // In a srcdoc or style attribute: the enclosing quote, or a space or ">" when unquoted.
-function attributeValueBreakout(context: string, chars: string[]): boolean {
+export function attributeValueBreakout(context: string, chars: string[]): boolean {
   const label = context.toLowerCase();
   if (!labelStarts(label, "iframe srcdoc") && !labelStarts(label, "style attribute")) {
     return false;
