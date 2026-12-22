@@ -1557,6 +1557,18 @@ function styleUrlLabel(ctxArr: string[], bestContext: string, state: ProbeState)
   return isQuoted ? `Style Attribute (${quote})` : "Style Attribute (unquoted)";
 }
 
+// A script string label with the quote around the probe's marker: the baseline value can also
+// stand by chance in another string, whose quote the label then named.
+function scriptStringLabel(bestContext: string, batch: SentBatch | undefined, probe?: Exchange) {
+  const marker = batch?.markers[0]?.pre;
+  if (!probe || !marker || !/^Script String \((['"])\)$/.test(bestContext)) {
+    return bestContext;
+  }
+  const detector = detectorFor(probe);
+  const quote = "scriptQuoteAround" in detector ? detector.scriptQuoteAround(marker) : undefined;
+  return quote ? `Script String (${quote})` : bestContext;
+}
+
 function addLive(state: ProbeState, label: string, char: string): void {
   addTo(state.liveElsewhere, label, char);
 }
@@ -2237,6 +2249,7 @@ export async function runProbes(
   if (readout.blocked.length) {
     await bisectBlocked(run, readout.blocked);
   }
+  state.bestContext = scriptStringLabel(state.bestContext, batches[0], readout.firstProbe);
   const wasCharsetEscapeLive = takeCharsetEscapes(state, orderedPayload);
   const breakoutPayload = orderedPayload.filter((char) => !CHARSET_ESCAPES.includes(char));
   const alternates = readout.hasBatchFailed ? undefined : await runAlternates(run, breakoutPayload);
