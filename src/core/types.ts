@@ -142,7 +142,8 @@ export type UrlSink =
 // "credentialed": the browser's credentials were sent and the server allows them, so data
 // behind them is readable. "credentials-unseen": the server allows credentials but none were
 // sent on this request. "private-network": a host only a victim's browser can reach.
-export type CorsExposure = "credentialed" | "credentials-unseen" | "private-network";
+export type CorsExposure =
+  "credentialed" | "credentials-same-site" | "credentials-unseen" | "private-network";
 
 export type RedirectPosition =
   | "full-url"

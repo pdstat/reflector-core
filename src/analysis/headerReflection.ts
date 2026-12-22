@@ -179,15 +179,65 @@ function sentHeader(spec: ProbeSpec, name: string): string {
   return (spec.getHeader(name)?.join("") ?? "").trim();
 }
 
+function hasBrowserCredentials(spec: ProbeSpec): boolean {
+  return (
+    sentHeader(spec, "Cookie").length > 0 || BROWSER_AUTH.test(sentHeader(spec, "Authorization"))
+  );
+}
+
+// A request from the site itself carries SameSite cookies that an attacker's page would not.
+const SAME_SITE = /^same-(?:site|origin)$/i;
+
+// Whether the response is the same, byte for byte, with the credentials left out: then it says
+// nothing about the victim, whoever reads it.
+async function isSameWithoutCredentials(
+  sdk: ScanSdk,
+  request: HttpRequest,
+  response: HttpResponse,
+): Promise<boolean> {
+  const spec = request.toSpec();
+  for (const name of ["Cookie", "Authorization"]) {
+    if (sentHeader(spec, name)) {
+      spec.setHeader(name, "");
+    }
+  }
+  try {
+    const probe = await sdk.requests.send(spec);
+    return (
+      probe.response.getCode() === response.getCode() &&
+      probe.response.getBody()?.toText() === response.getBody()?.toText()
+    );
+  } catch (error) {
+    if (isScanAborted(error)) {
+      throw error;
+    }
+    sdk.hooks.log(`[Reflector++] CORS probe without credentials failed: ${String(error)}`);
+    return false;
+  }
+}
+
+async function provenExposure(
+  sdk: ScanSdk,
+  request: HttpRequest,
+  response: HttpResponse,
+  exposure: CorsExposure | undefined,
+): Promise<CorsExposure | undefined> {
+  const isSent = exposure === "credentialed" || exposure === "credentials-same-site";
+  return isSent && (await isSameWithoutCredentials(sdk, request, response)) ? undefined : exposure;
+}
+
 // What the echoed origin reads of a response that holds data.
 function readableExposure(spec: ProbeSpec, hdrs: Map<string, string[]>): CorsExposure | undefined {
   const hasAllowCredentials = baselineHeader(hdrs, "access-control-allow-credentials")
     .toLowerCase()
     .includes(CREDENTIALS_ALLOWED);
   if (hasAllowCredentials) {
-    const isCredentialed =
-      sentHeader(spec, "Cookie").length > 0 || BROWSER_AUTH.test(sentHeader(spec, "Authorization"));
-    return isCredentialed ? "credentialed" : "credentials-unseen";
+    if (!hasBrowserCredentials(spec)) {
+      return "credentials-unseen";
+    }
+    return SAME_SITE.test(sentHeader(spec, "Sec-Fetch-Site"))
+      ? "credentials-same-site"
+      : "credentialed";
   }
   return isPrivateHost(spec.getHost()) ? "private-network" : undefined;
 }
@@ -798,7 +848,12 @@ async function headerVerdict(
     (name) => name.toLowerCase() === ALLOW_ORIGIN_HEADER,
   );
   const corsExposure = isAcaoReflected
-    ? corsExposureOf(request, response, hdrs, probe.probeServed)
+    ? await provenExposure(
+        scan.track.sdk,
+        request,
+        response,
+        corsExposureOf(request, response, hdrs, probe.probeServed),
+      )
     : undefined;
   const redirectPosition = redirectPositionOf(
     probe.confirmed,

@@ -247,6 +247,7 @@ describe("generateReport CORS exposure", () => {
   test("says why each exposure matters", () => {
     expect(cors("credentialed")).toContain("reads this response as the victim");
     expect(cors("credentials-unseen")).toContain("this request sent none");
+    expect(cors("credentials-same-site")).toContain("from the same site");
     expect(cors("private-network")).toContain("on a private network");
   });
 
