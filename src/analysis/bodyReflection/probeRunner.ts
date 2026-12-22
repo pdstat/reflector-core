@@ -56,6 +56,7 @@ import {
   alternatesFor,
   alternateText,
   PARSER_UNSAFE_FORMS,
+  BACKSLASH_QUOTE_VIA,
   SCRIPT_CLOSE_FORMS,
   takesAlternates,
 } from "#analysis/transforms";
@@ -66,6 +67,10 @@ import { Pacer } from "#utils/pacer";
 import { isScanAborted, type ScanSdk } from "#core/scan";
 
 const LESS_THAN = "<";
+const GREATER_THAN = ">";
+const SPACE = " ";
+const LINE_BREAK = "\n";
+const SLASH = "/";
 const CONTENT_TYPE_HEADER = "Content-Type";
 const DOUBLE_QUOTE = '"';
 const SINGLE_QUOTE = "'";
@@ -1552,6 +1557,18 @@ function styleUrlLabel(ctxArr: string[], bestContext: string, state: ProbeState)
   return isQuoted ? `Style Attribute (${quote})` : "Style Attribute (unquoted)";
 }
 
+// A script string label with the quote around the probe's marker: the baseline value can also
+// stand by chance in another string, whose quote the label then named.
+function scriptStringLabel(bestContext: string, batch: SentBatch | undefined, probe?: Exchange) {
+  const marker = batch?.markers[0]?.pre;
+  if (!probe || !marker || !/^Script String \((['"])\)$/.test(bestContext)) {
+    return bestContext;
+  }
+  const detector = detectorFor(probe);
+  const quote = "scriptQuoteAround" in detector ? detector.scriptQuoteAround(marker) : undefined;
+  return quote ? `Script String (${quote})` : bestContext;
+}
+
 function addLive(state: ProbeState, label: string, char: string): void {
   addTo(state.liveElsewhere, label, char);
 }
@@ -2015,10 +2032,47 @@ async function readBatches(
   return readout;
 }
 
+// Behind an escaped quote the page's own closing quote is left over, and only a comment takes
+// it in: "//", or a line break and "-->" where "/" does not arrive.
+async function checkLineBreak(target: ProbeTarget, { chars }: Verdict): Promise<void> {
+  if (!chars.has(SLASH) && (await arrivesRaw(target, LINE_BREAK))) {
+    chars.add(LINE_BREAK);
+  }
+}
+
+// Whether `text` comes back as sent, between two markers.
+async function arrivesRaw(target: ProbeTarget, text: string): Promise<boolean> {
+  const { sdk, param } = target;
+  const pre = randomValue(sdk.hooks, AFFIX_LEN);
+  const suf = randomValue(sdk.hooks, AFFIX_LEN);
+  const spec = target.request.toSpec();
+  mutateParamValue(spec, param, pre + encodeForSource(param, text) + suf, sdk);
+  sdk.hooks.log(`[Reflector++] Probe of ${JSON.stringify(text)} for ${param.key}`);
+  try {
+    const probe = await sdk.requests.send(spec);
+    return (
+      probe.response
+        .getBody()
+        ?.toText()
+        .includes(pre + text + suf) ?? false
+    );
+  } catch (error) {
+    if (isScanAborted(error)) {
+      throw error;
+    }
+    sdk.hooks.log(`[Reflector++] Probe error for ${param.key}: ${String(error)}`);
+    return false;
+  }
+}
+
 // A "\" only matters in a quoted JS string if it defeats the quote escaping. Test
 // that directly; when the markers reflect but stay sealed, the "\" seen by the
 // per-char probe was an escaped (e.g. nested-serialized) copy, not a live one.
-async function checkBackslashCombo(target: ProbeTarget, verdict: Verdict): Promise<void> {
+async function checkBackslashCombo(
+  target: ProbeTarget,
+  verdict: Verdict,
+  variants: Record<string, EncodingVariant[]>,
+): Promise<void> {
   const successfulChars = verdict.chars;
   const enclosingQuote = /\((['"])\)$/.exec(verdict.bestContext)?.[1];
   if (
@@ -2035,6 +2089,9 @@ async function checkBackslashCombo(target: ProbeTarget, verdict: Verdict): Promi
     );
     if (outcome === "breakout") {
       successfulChars.add(enclosingQuote);
+      const form = BACKSLASH + enclosingQuote;
+      variants[enclosingQuote] = [{ form, via: BACKSLASH_QUOTE_VIA, layer: "server" }];
+      await checkLineBreak(target, verdict);
     }
     if (outcome === "sealed") {
       successfulChars.delete("\\");
@@ -2075,6 +2132,19 @@ async function checkScriptClose(
       layer: "server",
     };
     variants["<"] = [...(variants["<"] ?? []), close];
+  }
+}
+
+// An unquoted value that a ">" ends but no space does: only a new tag runs script, so whether
+// a "<" follows the ">" raw decides the payload.
+function needsTagOpenProbe({ confirmed: isConfirmed, bestContext, chars }: Verdict): boolean {
+  const isTagEnd = chars.has(GREATER_THAN) && !chars.has(SPACE) && !chars.has(LESS_THAN);
+  return isConfirmed && isTagEnd && /\(unquoted\)/i.test(bestContext);
+}
+
+async function checkTagOpen(target: ProbeTarget, verdict: Verdict): Promise<void> {
+  if (needsTagOpenProbe(verdict) && (await arrivesRaw(target, "><"))) {
+    verdict.chars.add(LESS_THAN);
   }
 }
 
@@ -2179,6 +2249,7 @@ export async function runProbes(
   if (readout.blocked.length) {
     await bisectBlocked(run, readout.blocked);
   }
+  state.bestContext = scriptStringLabel(state.bestContext, batches[0], readout.firstProbe);
   const wasCharsetEscapeLive = takeCharsetEscapes(state, orderedPayload);
   const breakoutPayload = orderedPayload.filter((char) => !CHARSET_ESCAPES.includes(char));
   const alternates = readout.hasBatchFailed ? undefined : await runAlternates(run, breakoutPayload);
@@ -2189,7 +2260,7 @@ export async function runProbes(
     chars: successfulChars,
   };
   const { reflected: wasReflected } = state;
-  await checkBackslashCombo(target, verdict);
+  await checkBackslashCombo(target, verdict, variants);
   await checkScriptClose(target, verdict, variants);
   const ctxArr = contextInfo.context;
   verdict.bestContext = styleUrlLabel(ctxArr, verdict.bestContext, state);
@@ -2197,6 +2268,7 @@ export async function runProbes(
   narrowJsContext(ctxArr, verdict);
   dropRefererChars(param, verdict, liveElsewhere);
   escalateVerdict(verdict, liveElsewhere);
+  await checkTagOpen(target, verdict);
   const urlHost = passiveUrlHost(param, contextInfo, readout.firstProbe, firstMarkerOf(batches));
   const scheme: Verdict & { urlHost: typeof urlHost; schemeForms?: EncodingVariant[] } = {
     ...verdict,

@@ -151,7 +151,7 @@ function hasExpressionHole(chars: string[]): boolean {
 }
 
 // In a srcdoc or style attribute: the enclosing quote, or a space or ">" when unquoted.
-function attributeValueBreakout(context: string, chars: string[]): boolean {
+export function attributeValueBreakout(context: string, chars: string[]): boolean {
   const label = context.toLowerCase();
   if (!labelStarts(label, "iframe srcdoc") && !labelStarts(label, "style attribute")) {
     return false;
@@ -350,10 +350,12 @@ function markupTagOpen(inp: SeverityInputs, canonical: string): boolean {
 
 // Inside an HTML comment "<" is inert until the comment is closed, so a working XSS
 // needs to close the comment ("-->") AND open a tag: "-", ">" and "<" must all reflect.
+export function hasCommentBreakout(chars: string[]): boolean {
+  return allows(chars, ">") && allows(chars, "-") && allows(chars, "<");
+}
+
 function commentBreakout(inp: SeverityInputs, canonical: string): boolean {
-  const chars = inp.allowedChars;
-  const canCloseComment = allows(chars, ">") && allows(chars, "-");
-  return canonical === CONTEXT.HTML_COMMENT && canCloseComment && allows(chars, "<");
+  return canonical === CONTEXT.HTML_COMMENT && hasCommentBreakout(inp.allowedChars);
 }
 
 // CSS that can write "</style><script>" (raw "<" and "/") is a real reflected XSS,

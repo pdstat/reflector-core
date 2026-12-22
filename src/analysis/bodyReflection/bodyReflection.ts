@@ -1,4 +1,4 @@
-import type { HttpRequest, Exchange } from "#core/http";
+import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
 import { CODEC_IDS } from "#core/codec";
 import type { ValueForm } from "#core/inputSource";
 import type { EngineHooks, HookSdk } from "#core/hooks";
@@ -21,6 +21,7 @@ import {
 import { enumerateRequestParameters } from "#utils/params";
 import { classifySeverity, hasScriptTagEscape } from "#analysis/scoring";
 import { toCanonical, CONTEXT, isTemplateElement } from "#analysis/contextMap";
+import { dispositionPosition, type DispositionPosition } from "#analysis/responseHeaders";
 import JsonResponseBodyPayloadGenerator from "#payload/jsonResponseBodyPayloadGenerator";
 import JsResponseBodyPayloadGenerator from "#payload/jsResponseBodyPayloadGenerator";
 import ResponseBodyPayloadGenerator from "#payload/responseBodyPayloadGenerator";
@@ -65,6 +66,7 @@ const EVIDENCE_RADIUS = 40;
 const REDIRECT_CODES_START = 300;
 const REDIRECT_CODES_END = 400;
 
+const TYPE_POSITION = "type" satisfies DispositionPosition;
 const NEEDS_BREAKOUT = new Set<string>([
   CONTEXT.HTML,
   CONTEXT.HTML_COMMENT,
@@ -158,15 +160,42 @@ export async function checkBodyReflections(
       checkOwnBaseline(input, sdk, { ...ownParam, request }, shouldLogUnconfirmed, reflectedOut),
     ),
   ]);
-  return [...shared, ...apart.flat()];
+  return [...shared.map((found) => placedIn(found, response, input.response)), ...apart.flat()];
+}
+
+// A short value swapped for a random one moves the text after it, so the matches of any param
+// may stand elsewhere in the page reported: such a finding quotes the response it was read in.
+function placedIn(
+  found: ReflectedParameter,
+  reported: HttpResponse,
+  read: HttpResponse,
+): ReflectedParameter {
+  const reportedBody = reported.getBody()?.toText() || "";
+  const readBody = read.getBody()?.toText() || "";
+  const isPlaced = found.matches.every(
+    ([start, end]) => reportedBody.slice(start, end) === readBody.slice(start, end),
+  );
+  return isPlaced ? found : withProbeEvidence(found, read);
 }
 
 function paramId(param: RequestParameter): string {
   return `${param.source}:${param.key}`;
 }
 
-// A param probed against the response its random value got, with probes sent from `request`:
-// the finding says which response, since its matches index that one, not the one reported.
+// A finding whose matches index the response its random value got, not the one reported: it
+// quotes that response.
+function withProbeEvidence(found: ReflectedParameter, response: HttpResponse): ReflectedParameter {
+  const value = found.value ?? "";
+  const body: string = response.getBody()?.toText() || "";
+  const foundAt = body.indexOf(value);
+  const around = body
+    .slice(Math.max(0, foundAt - EVIDENCE_RADIUS), foundAt + value.length + EVIDENCE_RADIUS)
+    .replace(/\s+/g, " ");
+  const evidence = `${found.name}=${value} got a ${String(response.getCode())}: ...${around}...`;
+  return { ...found, evidence };
+}
+
+// A param probed against the response its random value got, with probes sent from `request`.
 async function checkOwnBaseline(
   input: Exchange,
   sdk: ScanSdk,
@@ -179,16 +208,7 @@ async function checkOwnBaseline(
     reflectedOut,
     baseline: { request, response },
   });
-  const body: string = response.getBody()?.toText() || "";
-  const foundAt = body.indexOf(param.value ?? "");
-  const around = body
-    .slice(
-      Math.max(0, foundAt - EVIDENCE_RADIUS),
-      foundAt + (param.value ?? "").length + EVIDENCE_RADIUS,
-    )
-    .replace(/\s+/g, " ");
-  const evidence = `${param.key}=${String(param.value)} got a ${String(response.getCode())}: ...${around}...`;
-  return found.map((param) => ({ ...param, evidence }));
+  return found.map((reflected) => withProbeEvidence(reflected, response));
 }
 
 function contentTypeBaseOf(rawContentType: string | string[] | undefined): string | undefined {
@@ -241,7 +261,7 @@ export async function checkBodyParams(
     scriptLike: isJsResponse || isJsonResponse,
     // Analyzed for reflections but NOT rendered as HTML by the browser (e.g. Next.js RSC
     // flight payloads), so any tag-injection there is not executable -- scored conservatively.
-    isNonRenderedBody: contentTypeBase === RSC_FLIGHT_MIME,
+    isNonRenderedBody: contentTypeBase === RSC_FLIGHT_MIME || isDownload(response, params),
     logUnconfirmed: shouldLogUnconfirmed,
     reflectedOut,
     noCharset: lacksCharset(response, bodyText),
@@ -252,6 +272,17 @@ export async function checkBodyParams(
   const results = await Promise.all(params.map((param) => checkParameter(scan, param)));
   const found = results.filter((result): result is ReflectedParameter => result !== undefined);
   return [...found.map((reflected) => withMetaBody(reflected, reflectedOut)), ...scan.extra];
+}
+
+// Whether the browser saves the body rather than show it. A script still runs from a <script
+// src> as an attachment, and a param that sets the disposition type can make it inline.
+function isDownload(response: HttpResponse, params: RequestParameter[]): boolean {
+  const disposition = nonBlankHeaderValue(response.getHeader("Content-Disposition")) ?? "";
+  return (
+    !isJsContentType(response.getHeader("Content-Type")) &&
+    /^\s*attachment\s*(?:;|$)/i.test(disposition) &&
+    !params.some(({ value }) => dispositionPosition(disposition, value ?? "") === TYPE_POSITION)
+  );
 }
 
 // A meta charset value is high once other text in the body (another reflection of it, or of
@@ -716,9 +747,13 @@ function unconfirmedFinding(outcome: ProbeOutcome, graded: Graded): ReflectedPar
   scan.sdk.hooks.log(
     `[Reflector++] Logging unconfirmed reflection for "${outcome.param.key}" (probe markers reflected, no dangerous chars confirmed)`,
   );
+  const markerCount = firstBatchCountOf(outcome)?.matches.length ?? 0;
   return {
     name: outcome.param.key,
     matches: baseline.matches,
+    ...(markerCount > 0 && markerCount !== baseline.matches.length
+      ? { reflectionCount: markerCount }
+      : {}),
     context: graded.resolvedCtx,
     aggressive: undefined,
     source: outcome.param.source,
@@ -939,8 +974,8 @@ function gradeConfirmed(
   return { isConfirmed: !lacksBreakout(scan, resolvedCtx, severity, allowedChars), severity };
 }
 
-// Genuine reflections not executable as-is: a 3xx body (the browser follows the redirect) and
-// an RSC flight body are not rendered, so cap at low; <template> content is inert until a
+// Genuine reflections not executable as-is: a 3xx body (the browser follows the redirect), an
+// RSC flight body and a download are not rendered, so cap at low; <template> content is inert until a
 // script clones it, so cap tag injection there at medium unless "</template>" can be written.
 function correctedSeverity(
   scan: BodyScan,

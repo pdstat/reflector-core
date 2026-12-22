@@ -1337,6 +1337,23 @@ class ResponseBodyPayloadGenerator {
     return this.jsQuoteOpenAt(src, idxStart).quote !== null;
   }
 
+  // The quote of the "..." or '...' string around every copy of `marker` in the inline
+  // scripts; undefined when a copy is in code, in a template or behind another quote.
+  public scriptQuoteAround(marker: string): string | undefined {
+    const quotes = new Set<string | null>();
+    for (const element of this.execScripts()) {
+      const src = sourceOf(element);
+      let pos = src.indexOf(marker);
+      while (pos !== -1) {
+        quotes.add(this.jsQuoteOpenAt(src, pos).quote);
+        pos = src.indexOf(marker, pos + 1);
+      }
+    }
+    const [quote] = quotes;
+    const isString = quote === CHAR.DOUBLE_QUOTE || quote === CHAR.SINGLE_QUOTE;
+    return quotes.size === 1 && isString ? quote : undefined;
+  }
+
   // Delimiter of the JS string enclosing src[idxStart] and the index of its opening quote
   // (null / -1 in code position).
   private jsQuoteOpenAt(

@@ -670,9 +670,10 @@
       "body": "<script>var a = `${ \"FUZZ_pAr1tY7q\" }`;</script>",
       "index": 21,
       "labels": [
-        "jsTemplateLiteral"
+        "jsInDQuote",
+        "jsInQuote"
       ],
-      "expected": "jsTemplateLiteral"
+      "expected": "jsInQuote"
     },
     {
       "name": "script code after an unclosed string line",
