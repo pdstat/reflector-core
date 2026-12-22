@@ -7,6 +7,7 @@ import {
   type RedirectPosition,
   SEVERITY_ORDER,
   type EncodingVariant,
+  type CorsExposure,
   type JsTrap,
   type RawQueryCache,
 } from "#core/types";
@@ -244,6 +245,7 @@ interface ReflectionInput {
   isJsResponse?: boolean | undefined;
   jsTrap?: JsTrap | undefined;
   variants?: Variants | undefined;
+  corsExposure?: CorsExposure | undefined;
 }
 
 function hasLtChar(chars: string[]): boolean {
@@ -579,7 +581,9 @@ function headerAssessment(input: ReflectionInput): string | undefined {
     return "CSP bypass";
   }
   if (hdrLower.includes(ACAO_HEADER)) {
-    return "CORS misconfiguration";
+    return input.corsExposure
+      ? "CORS misconfiguration"
+      : "Echoed origin: nothing shows it can read more than anyone can fetch directly";
   }
   return "Response header reflection";
 }
@@ -1662,6 +1666,7 @@ function reflectionInput(param: AnalyzedReflectedParameter): ReflectionInput {
     isJsResponse: param.isJsResponse,
     jsTrap: param.jsTrap,
     variants: param.variants,
+    corsExposure: param.corsExposure,
   };
 }
 
@@ -1969,6 +1974,11 @@ function canInjectCsp(chars: string[]): boolean {
   return chars.includes(SEMICOLON) || chars.includes(SINGLE_QUOTE) || chars.includes(STAR);
 }
 
+// Without credentials or a private host, an echoed origin reads only what is public.
+function corsLabel(names: Set<string>, param: AnalyzedReflectedParameter): string | undefined {
+  return names.has(ACAO_HEADER) && param.corsExposure ? "CORS Misconfiguration" : undefined;
+}
+
 function headerVulnLabel(param: AnalyzedReflectedParameter): string | undefined {
   const names = new Set(lowerHeaders(param.headers));
   if (isOpenRedirect(names, param.redirectPosition)) {
@@ -1981,10 +1991,7 @@ function headerVulnLabel(param: AnalyzedReflectedParameter): string | undefined 
   if (names.has(CSP_HEADER) && canInjectCsp(chars)) {
     return "CSP Injection";
   }
-  if (names.has(ACAO_HEADER)) {
-    return "CORS Misconfiguration";
-  }
-  return undefined;
+  return corsLabel(names, param);
 }
 
 function headerContextLabel(param: AnalyzedReflectedParameter): string {
