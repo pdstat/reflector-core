@@ -141,7 +141,7 @@ describe("pairs", () => {
 
   test("a raw-query probe sends what a browser sends: { / raw, ' < and \" encoded", () => {
     expect(encodeForSource(param("RawUrl"), `'<"({/`)).toBe("%27%3C%22({/");
-    expect(encodeForSource(param("ParamName"), `'<{`)).toBe("'%3C%7B");
+    expect(encodeForSource(param("ParamName"), `'<{`)).toBe("%27%3C%7B");
     expect(encodeForSource(param("URL"), `a'<'`)).toBe("a%27%3C%27");
   });
 });
