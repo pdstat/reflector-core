@@ -1,4 +1,5 @@
 import { runVariant, strip } from "./variantOf.js";
+import { runFixture } from "./replayHarness.js";
 import styleFixture from "./style-attr-unquoted-nospace.fixture.js";
 
 function page(inner: string): string {
@@ -40,6 +41,57 @@ describe("a value that can end its attribute", () => {
     expect(report).toContain(`Test: \`${payload}\``);
     expect(report).toMatch(/> (?:Attribute breakout|Unquoted attribute)/);
     expect(report).not.toContain("no tag injection chars");
+  });
+
+  test.each([
+    [
+      "link-quoted",
+      `<link rel="canonical" href="https://a.example/__REFLECT__">`,
+      `"><img src=x onerror=alert(1)>`,
+    ],
+    [
+      "og-quoted",
+      `<meta property="og:url" content="/p/__REFLECT__">`,
+      `"><img src=x onerror=alert(1)>`,
+    ],
+    ["hidden-bare", `<input type=hidden value=__REFLECT__ name=user>`, NEW_TAG],
+  ])("%s: the element takes no focus, so the payload opens a tag", async (name, inner, payload) => {
+    const { found, report } = await runVariant(styleFixture, {
+      name,
+      template: page(inner),
+      escape: {},
+    });
+    expect(found.aggressive).toEqual(expect.arrayContaining(["<", ">"]));
+    expect(report).toContain(`Test: \`${payload}\``);
+  });
+
+  test("a Referer is not asked for a tag: a browser encodes < and > there", async () => {
+    const template = page(`<a href="__REFLECT__">x</a>`);
+    const { body } = await runFixture({
+      name: "referer-href",
+      request: {
+        host: "referer-href.example",
+        path: "/p",
+        headers: { Referer: "https://a.example/refval123" },
+      },
+      baseline: {
+        ...styleFixture.baseline,
+        body: template.replace("__REFLECT__", "https://a.example/refval123"),
+      },
+      reflection: { source: "Header", param: "Referer", bodyTemplate: template },
+    });
+    expect(body).not.toEqual([]);
+    expect(body.flatMap(({ aggressive = [] }) => aggressive)).not.toContain("<");
+  });
+
+  test("with < encoded, no tag is claimed", async () => {
+    const { found, report } = await runVariant(styleFixture, {
+      name: "href-lt-encoded",
+      template: page(`<a href="/s?q=__REFLECT__">x</a>`),
+      escape: { map: { "<": "htmlentity" } },
+    });
+    expect(found.aggressive).not.toContain("<");
+    expect(report).toContain(`Test: \`" ${HANDLER}"\``);
   });
 
   test("a > with neither a space nor a < has no payload to offer", async () => {

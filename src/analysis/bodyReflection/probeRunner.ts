@@ -2135,16 +2135,31 @@ async function checkScriptClose(
   }
 }
 
-// An unquoted value that a ">" ends but no space does: only a new tag runs script, so whether
-// a "<" follows the ">" raw decides the payload.
-function needsTagOpenProbe({ confirmed: isConfirmed, bestContext, chars }: Verdict): boolean {
-  const isTagEnd = chars.has(GREATER_THAN) && !chars.has(SPACE) && !chars.has(LESS_THAN);
-  return isConfirmed && isTagEnd && /\(unquoted\)/i.test(bestContext);
+// The char that ends the attribute value a breakout label names. A srcdoc is left out: its "<"
+// is probed with the rest.
+function attributeBreaker(label: string, chars: Set<string>): string | undefined {
+  if (/\(unquoted\)/i.test(label)) {
+    return [SPACE, GREATER_THAN].find((char) => chars.has(char));
+  }
+  const quote = /^(?:tag|url|srcset|style) attribute \((['"])\)|^meta refresh url \((['"])\)/i.exec(
+    label,
+  );
+  return [quote?.[1], quote?.[2]].find((char) => char !== undefined && chars.has(char));
 }
 
+// A new tag runs script whatever element holds the value, where a handler needs one that takes
+// focus: whether "><" gets through after the breaker decides the payload. A browser sends
+// neither raw in a Referer.
 async function checkTagOpen(target: ProbeTarget, verdict: Verdict): Promise<void> {
-  if (needsTagOpenProbe(verdict) && (await arrivesRaw(target, "><"))) {
-    verdict.chars.add(LESS_THAN);
+  const { confirmed: isConfirmed, bestContext, chars } = verdict;
+  const hasBoth = chars.has(LESS_THAN) && chars.has(GREATER_THAN);
+  if (!isConfirmed || hasBoth || isRefererParam(target.param)) {
+    return;
+  }
+  const breaker = attributeBreaker(bestContext, chars);
+  if (breaker !== undefined && (await arrivesRaw(target, `${breaker}><`))) {
+    chars.add(GREATER_THAN);
+    chars.add(LESS_THAN);
   }
 }
 

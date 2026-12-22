@@ -823,13 +823,16 @@ function quotedBreakoutPayload(quote: string): string {
   return `${quote} ${FOCUS_HANDLER}${quote}`;
 }
 
-// Without a space, only a new tag written without one runs script.
+function canOpenTag(chars: string[]): boolean {
+  return chars.includes(GREATER_THAN) && hasLtChar(chars);
+}
+
+// A new tag, written without a space, before a handler: it runs whatever the element.
 function unquotedBreakoutPayload(chars: string[]): string | undefined {
-  if (chars.includes(SPACE)) {
-    return `x ${FOCUS_HANDLER}`;
+  if (canOpenTag(chars)) {
+    return `x><svg/onload=alert(1)>`;
   }
-  const canOpenTag = chars.includes(GREATER_THAN) && hasLtChar(chars);
-  return canOpenTag ? `x><svg/onload=alert(1)>` : undefined;
+  return chars.includes(SPACE) ? `x ${FOCUS_HANDLER}` : undefined;
 }
 
 function htmlSinkPayload(context: string, chars: string[]): string | undefined {
@@ -1269,7 +1272,7 @@ function attributeEndPayload(input: ReflectionInput): PayloadMatch | undefined {
   return {
     payload: isUnquotedLabel(context)
       ? unquotedBreakoutPayload(chars)
-      : quotedBreakoutPayload(breakingQuote(context, chars)),
+      : quotedAttributePayload(context, chars),
   };
 }
 
@@ -1279,9 +1282,7 @@ function quotedAttributePayload(context: string, chars: string[]): string | unde
     return undefined;
   }
   const quote = breakingQuote(context, chars);
-  return hasLtChar(chars) && chars.includes(GREATER_THAN)
-    ? `${quote}><img src=x onerror=alert(1)>`
-    : quotedBreakoutPayload(quote);
+  return canOpenTag(chars) ? `${quote}><img src=x onerror=alert(1)>` : quotedBreakoutPayload(quote);
 }
 
 function attributePayload({
