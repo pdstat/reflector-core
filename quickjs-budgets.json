@@ -1,4 +1,5 @@
 {
+  "content-disposition": 1,
   "css-url": 1,
   "encoded-html-text-raw-script-string": 5,
   "event-handler-unquoted": 1,
