@@ -228,8 +228,8 @@ describe("buildRequestContextLine", () => {
 });
 
 describe("generateReport CORS exposure", () => {
-  function cors(corsExposure?: CorsExposure) {
-    return generateReport({
+  function reflected(corsExposure?: CorsExposure): AnalyzedReflectedParameter {
+    return {
       name: "header:Origin",
       source: "Header",
       context: "Response Header",
@@ -238,7 +238,10 @@ describe("generateReport CORS exposure", () => {
       matches: [[0, 0]],
       headers: ["Access-Control-Allow-Origin"],
       ...(corsExposure ? { corsExposure } : {}),
-    });
+    };
+  }
+  function cors(corsExposure?: CorsExposure): string {
+    return generateReport(reflected(corsExposure));
   }
 
   test("says why each exposure matters", () => {
@@ -247,8 +250,14 @@ describe("generateReport CORS exposure", () => {
     expect(cors("private-network")).toContain("on a private network");
   });
 
-  test("adds nothing without an exposure", () => {
-    expect(cors()).not.toMatch(/victim|private network/);
+  test("without an exposure, a public file say, it is no misconfiguration", () => {
+    expect(cors()).not.toMatch(/victim|private network|misconfiguration/i);
+    expect(cors()).toContain("nothing shows it can read more than anyone can fetch directly");
+    expect(buildFindingTitle([reflected()], true)).not.toContain("CORS Misconfiguration");
+  });
+
+  test("with one, the title says so", () => {
+    expect(buildFindingTitle([reflected("credentialed")], true)).toContain("CORS Misconfiguration");
   });
 });
 

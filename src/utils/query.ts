@@ -120,7 +120,7 @@ function rewriteBodyPair(
 
 // A wire value is URL-decoded in transit, so its probe is URL-encoded; a decoded value is
 // encoded by its source and a verbatim one sent as it is, else the char never reflects raw.
-// A raw query is encoded as a browser would, and so is a "'" in a query value: left raw, it
+// A raw query is encoded as a browser would, and so is a "'" in a query name or value: left raw, it
 // shows up raw on a page that echoes the query undecoded, where a victim's never would.
 const URL_ENCODED_FORMS: ReadonlySet<ValueForm> = new Set(["plus", "percent"]);
 
@@ -130,7 +130,8 @@ export function encodeForSource(param: RequestParameter, raw: string): string {
     return encodeAsBrowserQuery(raw);
   }
   const value = URL_ENCODED_FORMS.has(param.form) ? encodeURIComponent(raw) : raw;
-  return param.source === SOURCE.URL ? value.replaceAll("'", "%27") : value;
+  const isInQuery = param.source === SOURCE.URL || param.source === SOURCE.ParamName;
+  return isInQuery ? value.replaceAll("'", "%27") : value;
 }
 
 function isObject(value: unknown): value is object {
