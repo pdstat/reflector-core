@@ -1,10 +1,9 @@
 // The globals a QuickJS host supplies, over the functions scripts/check-quickjs.ts puts in the
-// VM. Time runs by work done, not by the wall clock, so every run takes the same turns.
+// VM. A timer moves the clock on to when it is due instead of waiting.
 
 declare function hostParseUrl(url: string, base: string | undefined): string;
-declare function hostWorkDone(): number;
+declare function hostNow(): number;
 
-const MS_PER_WORK_UNIT = 1;
 const RANDOM_MULTIPLIER = 48271;
 const RANDOM_MODULUS = 2147483647;
 
@@ -19,7 +18,7 @@ let waitedMs = 0;
 let randomState = 1;
 
 function now(): number {
-  return waitedMs + hostWorkDone() * MS_PER_WORK_UNIT;
+  return waitedMs + hostNow();
 }
 
 function nextRandom(): number {

@@ -6,11 +6,13 @@ import {
   literalAround,
   tokenizeJs,
 } from "#analysis/jsSink";
+import { standardHooks } from "#core/hooks";
 import { toCanonical, prettyPrintContext } from "#analysis/contextMap";
 
+const HOOKS = standardHooks(() => undefined);
 const MARKER = "MRK";
 function sinkAt(script: string) {
-  return jsSinkAt(script, script.indexOf(MARKER));
+  return jsSinkAt(script, script.indexOf(MARKER), HOOKS);
 }
 
 describe("jsSinkAt: direct sinks", () => {
@@ -37,32 +39,34 @@ describe("jsSinkAt: direct sinks", () => {
     [`$scope.$watch("${MARKER}", function () {});`, "code", "$scope.$watch", true],
     [`$interpolate("Hi ${MARKER}")($scope);`, "code", "$interpolate", false],
     [`$compile("<p>${MARKER}</p>")($scope);`, "html", "$compile", false],
-  ])("%s", (script, kind, name, isAtStart) => {
-    expect(sinkAt(script)).toEqual({ kind, name, atStart: isAtStart });
+  ])("%s", async (script, kind, name, isAtStart) => {
+    expect(await sinkAt(script)).toEqual({ kind, name, atStart: isAtStart });
   });
 
-  test("a value inside a quoted string of eval'd code carries that quote", () => {
-    expect(sinkAt(`setTimeout("search('${MARKER}')", 1);`)).toMatchObject({
+  test("a value inside a quoted string of eval'd code carries that quote", async () => {
+    expect(await sinkAt(`setTimeout("search('${MARKER}')", 1);`)).toMatchObject({
       kind: "code",
       quote: "'",
     });
-    expect(sinkAt(`eval("f(\\"${MARKER}\\")");`)).toMatchObject({ kind: "code", quote: '"' });
-    expect(sinkAt(`eval("f('a') + ${MARKER}");`)).toEqual({
+    expect(await sinkAt(`eval("f(\\"${MARKER}\\")");`)).toMatchObject({ kind: "code", quote: '"' });
+    expect(await sinkAt(`eval("f('a') + ${MARKER}");`)).toEqual({
       kind: "code",
       name: "eval",
       atStart: false,
     });
   });
 
-  test("a value inside a quoted attribute of innerHTML markup carries that quote", () => {
-    expect(sinkAt(`d.innerHTML = "<a href='/u/${MARKER}'>x</a>";`)).toMatchObject({
+  test("a value inside a quoted attribute of innerHTML markup carries that quote", async () => {
+    expect(await sinkAt(`d.innerHTML = "<a href='/u/${MARKER}'>x</a>";`)).toMatchObject({
       kind: "html",
       quote: "'",
     });
-    expect(sinkAt(`d.innerHTML = '<img alt="a" src=\\x22/i/${MARKER}\\x22>';`)).toMatchObject({
-      kind: "html",
-      quote: '"',
-    });
+    expect(await sinkAt(`d.innerHTML = '<img alt="a" src=\\x22/i/${MARKER}\\x22>';`)).toMatchObject(
+      {
+        kind: "html",
+        quote: '"',
+      },
+    );
   });
 
   test.each([
@@ -71,15 +75,15 @@ describe("jsSinkAt: direct sinks", () => {
     [`d.innerHTML = "<a href=/u/${MARKER}>";`],
     [`d.innerHTML = "<a data-x='1' b=${MARKER}>";`],
     [`d.innerHTML = "a = '${MARKER}";`],
-  ])("no attribute quote is open before the value: %s", (script) => {
-    expect(sinkAt(script)?.quote).toBeUndefined();
+  ])("no attribute quote is open before the value: %s", async (script) => {
+    expect((await sinkAt(script))?.quote).toBeUndefined();
   });
 });
 
 describe("jsSinkAt: one hop", () => {
-  test("a variable later written to innerHTML", () => {
+  test("a variable later written to innerHTML", async () => {
     expect(
-      sinkAt(`var q = "${MARKER}";\nfunction f(){ document.body.innerHTML = "<h1>" + q; }`),
+      await sinkAt(`var q = "${MARKER}";\nfunction f(){ document.body.innerHTML = "<h1>" + q; }`),
     ).toEqual({
       kind: "html",
       name: "innerHTML",
@@ -87,15 +91,15 @@ describe("jsSinkAt: one hop", () => {
     });
   });
 
-  test("a property later used as a navigation target keeps atStart", () => {
-    expect(sinkAt(`cfg.next = "${MARKER}"; location.href = cfg.next;`)).toEqual({
+  test("a property later used as a navigation target keeps atStart", async () => {
+    expect(await sinkAt(`cfg.next = "${MARKER}"; location.href = cfg.next;`)).toEqual({
       kind: "url",
       name: "location.href",
       atStart: true,
     });
   });
 
-  test("a param name fed to $parse through a variable (AngularJS sandbox lab shape)", () => {
+  test("a param name fed to $parse through a variable (AngularJS sandbox lab shape)", async () => {
     const script = [
       "angular.module('labApp', []).controller('vulnCtrl',function($scope, $parse) {",
       "  $scope.query = {};",
@@ -107,11 +111,11 @@ describe("jsSinkAt: one hop", () => {
       "  $scope.value = $parse(key)($scope.query);",
       "});",
     ].join("\n");
-    expect(sinkAt(script)).toEqual({ kind: "code", name: "$parse", atStart: true });
+    expect(await sinkAt(script)).toEqual({ kind: "code", name: "$parse", atStart: true });
   });
 
-  test("a const passed to jQuery append", () => {
-    expect(sinkAt(`const msg = 'Hi ${MARKER}'; $(".box").append(msg);`)).toMatchObject({
+  test("a const passed to jQuery append", async () => {
+    expect(await sinkAt(`const msg = 'Hi ${MARKER}'; $(".box").append(msg);`)).toMatchObject({
       kind: "html",
       name: "$.append",
     });
@@ -128,34 +132,36 @@ describe("jsSinkAt: no sink", () => {
     [`params.append("${MARKER}", 1);`],
     [`var key = 'k'; $scope.query[key] = '${MARKER}'; $scope.value = $parse(key)($scope.query);`],
     [`$scope.$watch(expr, "${MARKER}");`],
-  ])("%s", (script) => {
-    expect(sinkAt(script)).toBeUndefined();
+  ])("%s", async (script) => {
+    expect(await sinkAt(script)).toBeUndefined();
   });
 });
 
 describe("tokenizeJs", () => {
-  test("strings keep escaped quotes, comments are skipped", () => {
-    const toks = tokenizeJs(`a = "x\\"y"; /* c */ b // d\n+= 'z'`).map((tok) => tok.text);
+  test("strings keep escaped quotes, comments are skipped", async () => {
+    const toks = (await tokenizeJs(`a = "x\\"y"; /* c */ b // d\n+= 'z'`, HOOKS)).map(
+      (tok) => tok.text,
+    );
     expect(toks).toEqual(["a", "=", '"x\\"y"', ";", "b", "+=", "'z'"]);
   });
 });
 
 describe("literalAround", () => {
-  test("gives the source text before the value and the whole literal", () => {
+  test("gives the source text before the value and the whole literal", async () => {
     const script = `go("ab\\x3c${MARKER}cd");`;
-    expect(literalAround(script, script.indexOf(MARKER))).toEqual({
+    expect(await literalAround(script, script.indexOf(MARKER), HOOKS)).toEqual({
       before: "ab\\x3c",
       whole: `ab\\x3c${MARKER}cd`,
     });
   });
 
-  test("an unterminated literal runs to the end of the script", () => {
+  test("an unterminated literal runs to the end of the script", async () => {
     const script = `go("ab${MARKER}`;
-    expect(literalAround(script, script.indexOf(MARKER))?.whole).toBe(`ab${MARKER}`);
+    expect((await literalAround(script, script.indexOf(MARKER), HOOKS))?.whole).toBe(`ab${MARKER}`);
   });
 
-  test("outside a string there is no literal", () => {
-    expect(literalAround(`go(${MARKER})`, 3)).toBeUndefined();
+  test("outside a string there is no literal", async () => {
+    expect(await literalAround(`go(${MARKER})`, 3, HOOKS)).toBeUndefined();
   });
 });
 

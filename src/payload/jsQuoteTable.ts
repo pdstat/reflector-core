@@ -273,10 +273,6 @@ export class JsLexer {
     this.table = new Uint8Array(src.length + 1);
   }
 
-  get done(): boolean {
-    return this.finished;
-  }
-
   /** Runs up to `steps` transitions; returns whether the table is complete. */
   advance(steps: number): boolean {
     if (this.finished) {
