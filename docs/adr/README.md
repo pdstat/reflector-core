@@ -31,3 +31,5 @@ their numbers; the ones about the plugin alone stayed there.
 | [0024](0024-publish-compiled-javascript.md)      | Publish compiled JavaScript                    |
 | [0025](0025-extension-api.md)                    | Extension API                                  |
 | [0026](0026-public-entry-points.md)              | Public entry points                            |
+| [0027](0027-quickjs-budget.md)                   | A QuickJS budget for each replay fixture       |
+| [0028](0028-real-traffic-fixtures.md)            | Real-traffic fixtures stay local               |

@@ -14,6 +14,8 @@ const ROOT_FILES = new Set([
 const VITEST_ONLY = new Set(["dist/tests/contracts/setup.js"]);
 // The supported entry points, each a target of package.json's exports (docs/adr/0026).
 const ENTRY_POINTS = [PACKAGE, `${PACKAGE}/testing`, `${PACKAGE}/testing/contract`];
+// Captures of real traffic (docs/adr/0028), wherever a build would put them.
+const PRIVATE_FIXTURES = "fixtures/real";
 const DIST_PREFIX = "dist/";
 const SOURCE_PREFIX = `${DIST_PREFIX}src/`;
 const TESTING_PREFIX = `${DIST_PREFIX}tests/`;
@@ -51,6 +53,9 @@ function layoutProblems(files: string[]): string[] {
   const problems: string[] = [];
   const published = new Set(files);
   for (const path of files) {
+    if (path.includes(PRIVATE_FIXTURES)) {
+      problems.push(`${path} is a real-traffic fixture and must not be published`);
+    }
     if (!ROOT_FILES.has(path) && !path.startsWith(DIST_PREFIX)) {
       problems.push(`${path} is published but is not under ${DIST_PREFIX}`);
     }

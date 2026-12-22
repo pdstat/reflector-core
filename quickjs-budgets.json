@@ -1,0 +1,20 @@
+{
+  "encoded-html-text-raw-script-string": 5,
+  "example-js-string-unescaped": 1,
+  "foreign-quote-collision": 17,
+  "generic-header-timing-allow-origin": 1,
+  "js-response-sourcemap-comment": 2,
+  "js-response-encoded-value-in-string": 2,
+  "js-response-dquote-string-raw-lt": 1,
+  "json-body-to-js-string": 1,
+  "json-structure-error-string": 1,
+  "nested-json-in-js-string": 12,
+  "quoted-attr-raw-lt": 3,
+  "unquoted-attr-requoted-on-space": 7,
+  "script-string-close-sequence-escaped": 5,
+  "unquoted-attr-no-breakout": 4,
+  "large-html-many-reflections": 2690,
+  "large-js-bundle": 1223,
+  "large-json": 599,
+  "large-html-meta-tags": 1004
+}

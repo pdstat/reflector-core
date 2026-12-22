@@ -70,9 +70,10 @@ check looks like one that found nothing.
 - Never include captured traffic, real hosts, tokens or personal data. Rewrite the case with
   invented names and values.
 - `src/` uses no Node, DOM or host API; `node scripts/check-engine.ts` checks it.
-- Hold up a runtime no longer than you must: hosts such as Caido run the engine in QuickJS, many
-  times slower than Node. Avoid a regex over a whole body, and await `hooks.yieldToHost()` before
-  heavy work.
+- Hosts such as Caido run the engine in QuickJS, many times slower than Node, and one long turn
+  freezes their UI. Await `hooks.yieldToHost()` before heavy work, and search a body once per scan,
+  not once per match. `node scripts/check-quickjs.ts` holds each replay fixture to its budget in
+  `quickjs-budgets.json`; a new fixture needs `--update` ([ADR 0027](docs/adr/0027-quickjs-budget.md)).
 - A name added to or removed from the public API changes `tests/publicApi.test.ts`; say why in the
   pull request.
 - CI must pass. Run `pnpm typecheck`, `pnpm lint` and `pnpm test` before you push.

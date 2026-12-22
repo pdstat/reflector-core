@@ -32,6 +32,12 @@ repos:
         language: system
         pass_filenames: false
         files: \.ts$
+      - id: check-private-fixtures
+        name: no real-traffic fixture committed
+        entry: node scripts/check-private-fixtures.ts
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: check-no-js
         name: no committed JavaScript
         entry: node scripts/check-no-js.ts

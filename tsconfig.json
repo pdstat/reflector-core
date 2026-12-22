@@ -11,5 +11,5 @@
     "vitest.mutation.config.ts",
     "knip.config.ts"
   ],
-  "exclude": ["node_modules", "reports"]
+  "exclude": ["node_modules", "reports", "tests/replay/fixtures/real"]
 }
