@@ -80,6 +80,8 @@ const LINE_COMMENT_TRAP = "LineComment";
 const SRCDOC_NESTED_ATTR_FLAG = "srcdocNestedAttr:";
 const ESCAPED_OUTCOME = "escaped";
 const JSON_IN_QUOTE = "jsonInQuote";
+const STYLE_ATTR_IN_QUOTE = "styleAttrInQuote";
+const ATTR_IN_DQUOTE = "attrInDQuote";
 
 // The SDK surface the probe runner uses: logging, and probes sent through the limiter.
 type ProbeSdk = Pick<ScanSdk, "hooks" | "inputSources" | "options" | "requests" | "state">;
@@ -1530,6 +1532,26 @@ function srcdocNestedLabel(
   return `Iframe Srcdoc nested attribute (${quote})`;
 }
 
+// A url() in a style attribute whose value ends there: raw, the enclosing quote (a space or
+// ">" when unquoted) leaves the attribute, which outranks the CSS around the value. An encoded
+// quote only ends a CSS string, so it does not count.
+function styleUrlLabel(ctxArr: string[], bestContext: string, state: ProbeState): string {
+  if (!/^css url/i.test(bestContext)) {
+    return bestContext;
+  }
+  const isQuoted = ctxArr.includes(STYLE_ATTR_IN_QUOTE);
+  const landed = state.landed.get(isQuoted ? STYLE_ATTR_IN_QUOTE : "styleAttr");
+  const quote = ctxArr.includes(ATTR_IN_DQUOTE) ? DOUBLE_QUOTE : SINGLE_QUOTE;
+  const breaker = (isQuoted ? [quote] : [" ", ">"]).find(
+    (char) => landed?.has(char) && state.literalChars.has(char),
+  );
+  if (breaker === undefined) {
+    return bestContext;
+  }
+  state.successfulChars.add(breaker);
+  return isQuoted ? `Style Attribute (${quote})` : "Style Attribute (unquoted)";
+}
+
 function addLive(state: ProbeState, label: string, char: string): void {
   addTo(state.liveElsewhere, label, char);
 }
@@ -2170,6 +2192,7 @@ export async function runProbes(
   await checkBackslashCombo(target, verdict);
   await checkScriptClose(target, verdict, variants);
   const ctxArr = contextInfo.context;
+  verdict.bestContext = styleUrlLabel(ctxArr, verdict.bestContext, state);
   dropSealedJsonChars(ctxArr, verdict);
   narrowJsContext(ctxArr, verdict);
   dropRefererChars(param, verdict, liveElsewhere);
