@@ -66,6 +66,8 @@ const EVIDENCE_RADIUS = 40;
 const REDIRECT_CODES_START = 300;
 const REDIRECT_CODES_END = 400;
 
+// Chars a function name can hold: they get through a filter that leaves nothing else.
+const CALLBACK_NAME_CHARS = new Set(["", "$", "_", "."]);
 const TYPE_POSITION = "type" satisfies DispositionPosition;
 const NEEDS_BREAKOUT = new Set<string>([
   CONTEXT.HTML,
@@ -621,7 +623,9 @@ async function reportedFinding(
   graded: Graded,
 ): Promise<ReflectedParameter | undefined> {
   if (graded.grade.isConfirmed) {
-    return confirmedFinding(outcome, graded);
+    const isNameOnly = graded.allowedChars.every((char) => CALLBACK_NAME_CHARS.has(char));
+    const callback = isNameOnly ? await callbackFinding(outcome) : undefined;
+    return callback ?? confirmedFinding(outcome, graded);
   }
   return (
     unverifiedJwtFinding(outcome, graded) ??
@@ -720,7 +724,7 @@ function unverifiedJwtFinding(
   };
 }
 
-// A callback name with no breakout char: one dotted probe tells whether it is ours (Q20).
+// A callback name with no char that ends it: one dotted probe tells whether it is ours (Q20).
 async function callbackFinding(outcome: ProbeOutcome): Promise<ReflectedParameter | undefined> {
   const { scan, baseline } = outcome;
   const { sdk } = scan;
