@@ -17,12 +17,14 @@ fixtures are under 2 KB.
 generated 1-2 MB pages of `tests/replay/largePages.ts` in `quickjs-emscripten`, and checks the
 longest turn of each scan two ways:
 
-- **Work**, counted by QuickJS's interrupt handler. The count does not depend on the machine: the
-  VM's clock, timers and random numbers are deterministic. Each fixture's count is in
+- **Work**, counted by QuickJS's interrupt handler. The count does not depend on the machine: in
+  this pass the VM's clock runs by work done, and its timers and random numbers are deterministic. Each fixture's count is in
   `quickjs-budgets.json`, and the check fails when one grows by more than 25% (small counts may also
   move by two units).
 - **Time**, 2 seconds plus 5 ms for each unit of work allowed. Native string work barely counts as
-  work, so only time shows it. The limit is loose because CI runners differ.
+  work, so only time shows it. This is a second pass, on a real clock, since code that pauses after
+  50 ms of native work never would on the first pass's clock. The limit is loose because CI runners
+  differ.
 
 A scan that throws, aborts or finds nothing fails too. `node scripts/check-quickjs.ts --update`
 rewrites the budgets; the diff shows in review what a change costs.
@@ -35,6 +37,7 @@ rewrites the budgets; the diff shows in review what a change costs.
 
 ## Consequences
 
-The budgets record today's turns; they do not say those turns are short enough. The large pages still
-hold QuickJS for seconds in this build of it. Lowering a budget is a matter of yielding more often.
+The budgets record today's turns; they do not say those turns are short enough. Work that can be split
+pauses through `Pacer` (`src/utils/pacer.ts`). One HTML parse cannot: `node-html-parser` runs in one
+turn, and slows with the square of the tags a probe leaves open, which sets the largest budget.
 WebAssembly runs slower than Caido's native build, so times here are not Caido's.

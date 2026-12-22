@@ -82,18 +82,23 @@ function parsedUrl(url: string, base: string | undefined): string {
   });
 }
 
+// What the VM's clock reads. By work, a millisecond for each unit, every run takes the same turns
+// and so counts the same. By time, code that pauses on the clock pauses where it would in Caido.
+type VmClock = "work" | "time";
+
 /** One QuickJS runtime with the bundle loaded, counting the work it does. */
 class Machine {
   work = 0;
   private readonly context: QuickJSContext;
 
-  constructor(context: QuickJSContext, code: string) {
+  constructor(context: QuickJSContext, code: string, clock: VmClock) {
     this.context = context;
     context.runtime.setInterruptHandler(() => {
       this.work++;
       return false;
     });
-    this.supply("hostWorkDone", () => context.newNumber(this.work));
+    const readClock = { work: () => this.work, time: () => performance.now() }[clock];
+    this.supply("hostNow", () => context.newNumber(readClock()));
     this.supply("hostParseUrl", (url, base) => context.newString(parsedUrl(url ?? "", base)));
     this.supply("atob", (text) => context.newString(atob(text ?? "")));
     this.turn(code);
@@ -168,14 +173,19 @@ function scanProblem({ outcome }: Measured): string | undefined {
   return outcome.problem ?? (outcome.found === 0 ? "found no reflection" : undefined);
 }
 
-function newMachine(quickJs: QuickJSWASMModule, code: string): Machine {
-  return new Machine(quickJs.newContext(), code);
+function newMachine(quickJs: QuickJSWASMModule, code: string, clock: VmClock): Machine {
+  return new Machine(quickJs.newContext(), code, clock);
 }
 
 function measureAll(quickJs: QuickJSWASMModule, code: string): Measured[] {
-  const names = JSON.parse(String(newMachine(quickJs, code).turn("replay.names()"))) as string[];
+  const names = JSON.parse(
+    String(newMachine(quickJs, code, "work").turn("replay.names()")),
+  ) as string[];
   return names.map((name, index) => {
-    const measured = measure(newMachine(quickJs, code), name, index);
+    const byWork = measure(newMachine(quickJs, code, "work"), name, index);
+    const byTime = measure(newMachine(quickJs, code, "time"), name, index);
+    const outcome = scanProblem(byWork) === undefined ? byTime.outcome : byWork.outcome;
+    const measured = { ...byWork, outcome, longestMs: byTime.longestMs };
     const { longestMs, longestWork, turns } = measured;
     console.log(
       `${name}: longest of ${String(turns)} turns ${String(longestWork)} units, ${longestMs.toFixed(0)} ms`,

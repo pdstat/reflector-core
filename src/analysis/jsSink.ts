@@ -1,5 +1,7 @@
+import type { EngineHooks } from "#core/hooks";
 import type { SeverityTier } from "#core/types";
 import { decodeCodePointEscape } from "#utils/decode";
+import { Pacer } from "#utils/pacer";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 
 // Script strings that feed a DOM, code or navigation sink (docs/reflection-gap-plan.md, Q17):
@@ -30,6 +32,12 @@ interface Tok {
 
 const PUNCT = ["===", "!==", "==", "!=", "=>", "+=", "&&", "||", "??", "?."];
 
+// Read from their lastIndex on, so no token copies the rest of the script.
+const WORD = /[\w$]+/y;
+const LINE_END = /[\n\r\u2028\u2029]/g;
+// Tokens between looks at the clock.
+const STEPS_PER_PAUSE = 500;
+
 const BACKSLASH = "\\";
 const SLASH = "/";
 const STAR = "*";
@@ -51,8 +59,8 @@ function scanString(src: string, i: number): number {
 
 function skipComment(src: string, i: number): number {
   if (src[i + 1] === SLASH) {
-    const lineEnd = src.slice(i).search(/[\n\r\u2028\u2029]/);
-    return lineEnd < 0 ? src.length : i + lineEnd;
+    LINE_END.lastIndex = i;
+    return LINE_END.exec(src)?.index ?? src.length;
   }
   const close = src.indexOf("*/", i + 2);
   return close < 0 ? src.length : close + 2;
@@ -71,7 +79,8 @@ function skipEnd(src: string, i: number): number | undefined {
 }
 
 function wordEnd(src: string, i: number): number {
-  return i + (/^[\w$]+/.exec(src.slice(i))?.[0].length ?? 1);
+  WORD.lastIndex = i;
+  return i + (WORD.exec(src)?.[0].length ?? 1);
 }
 
 function punctEnd(src: string, i: number): number {
@@ -92,10 +101,16 @@ function tokenAt(src: string, i: number): { kind: Tok["kind"]; end: number } {
 
 // Strings, words and punctuation, with the quote and comment rules of the JS response
 // lexer (jsResponseBodyPayloadGenerator.ts). Regex literals are not tracked.
-export function tokenizeJs(src: string): Tok[] {
+export async function tokenizeJs(src: string, hooks: EngineHooks): Promise<Tok[]> {
   const toks: Tok[] = [];
+  const pacer = new Pacer(hooks);
   let i = 0;
+  let step = 0;
   while (i < src.length) {
+    step++;
+    if (step % STEPS_PER_PAUSE === 0) {
+      await pacer.pause();
+    }
     const skipped = skipEnd(src, i);
     if (skipped !== undefined) {
       i = skipped;
@@ -432,13 +447,20 @@ function literalAt(toks: Tok[], index: number): number {
   return toks.findIndex((x) => x.kind === "str" && x.start < index && index < x.end);
 }
 
+/** The source text of a string literal, before a value in it and in whole. */
+export interface LiteralSource {
+  before: string;
+  whole: string;
+}
+
 // Source text of the string literal holding `index`, before and after it: what a browser
 // will decode into the runtime string around the value.
-export function literalAround(
+export async function literalAround(
   script: string,
   index: number,
-): { before: string; whole: string } | undefined {
-  const toks = tokenizeJs(script);
+  hooks: EngineHooks,
+): Promise<LiteralSource | undefined> {
+  const toks = await tokenizeJs(script, hooks);
   const lit = toks[literalAt(toks, index)];
   if (!lit) {
     return undefined;
@@ -449,8 +471,12 @@ export function literalAround(
 }
 
 // The sink fed by the string literal holding `index` of `script`, if any.
-export function jsSinkAt(script: string, index: number): JsSink | undefined {
-  const toks = tokenizeJs(script);
+export async function jsSinkAt(
+  script: string,
+  index: number,
+  hooks: EngineHooks,
+): Promise<JsSink | undefined> {
+  const toks = await tokenizeJs(script, hooks);
   const litIndex = literalAt(toks, index);
   const lit = toks[litIndex];
   if (!lit) {

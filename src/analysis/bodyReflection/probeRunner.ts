@@ -47,6 +47,7 @@ import {
   jsSinkLabel,
   jsSinkSeverity,
   literalAround,
+  type LiteralSource,
 } from "#analysis/jsSink";
 import { cstiFinding, cstiSeverity } from "#analysis/csti";
 import { isRefererParam, refererDrops } from "#analysis/delivery";
@@ -61,6 +62,7 @@ import {
 import { CHARSET_ESCAPES } from "#analysis/charsetMeta";
 import { getTags } from "#analysis/bodyReflection/context";
 import { resolveBestContext } from "#analysis/bodyReflection/contextResolution";
+import { Pacer } from "#utils/pacer";
 import { isScanAborted, type ScanSdk } from "#core/scan";
 
 const LESS_THAN = "<";
@@ -664,7 +666,7 @@ async function runSinkProbe(
   sdk.hooks.log(`[Reflector++] Script sink probe for ${param.key}`);
   const found = await scriptsWith(sdk, request, param, `${pre}<${mid}'${mid2}"${suf}`, pre);
   for (const { script, index } of found ?? []) {
-    const sink = jsSinkAt(script, index);
+    const sink = await jsSinkAt(script, index, sdk.hooks);
     if (!sink) {
       continue;
     }
@@ -676,6 +678,20 @@ async function runSinkProbe(
     };
   }
   return undefined;
+}
+
+async function literalsAround(
+  found: ReadonlyArray<{ script: string; index: number }>,
+  hooks: EngineHooks,
+): Promise<LiteralSource[]> {
+  const literals: LiteralSource[] = [];
+  for (const { script, index } of found) {
+    const literal = await literalAround(script, index, hooks);
+    if (literal) {
+      literals.push(literal);
+    }
+  }
+  return literals;
 }
 
 // For a URL sink the value starts: the first javascript: variant the runtime string starts
@@ -691,10 +707,8 @@ async function runJsUrlProbes(
     if (!found) {
       return undefined;
     }
-    const isHit = found.some(({ script, index }) => {
-      const lit = literalAround(script, index);
-      return lit !== undefined && urlSchemeIsJavascript(decodeJsString(lit.before));
-    });
+    const literals = await literalsAround(found, sdk.hooks);
+    const isHit = literals.some((lit) => urlSchemeIsJavascript(decodeJsString(lit.before)));
     if (isHit) {
       return variant;
     }
@@ -707,10 +721,10 @@ async function runJsUrlProbes(
     "//" + marker + URL_CONTROL_PROBE_SUFFIX,
     marker,
   );
-  const hasHost = (found ?? []).some(({ script, index }) => {
-    const lit = literalAround(script, index);
-    return lit !== undefined && urlControlPosition(decodeJsString(lit.whole), marker) === "host";
-  });
+  const literals = await literalsAround(found ?? [], sdk.hooks);
+  const hasHost = literals.some(
+    (lit) => urlControlPosition(decodeJsString(lit.whole), marker) === "host",
+  );
   return hasHost ? "host" : undefined;
 }
 
@@ -1185,7 +1199,11 @@ function landedInJsonString(state: ProbeState, detectPg: Detector, probeStart: s
   );
 }
 
-function analyseProbe(reader: ProbeReader, markers: Marker[], probe: Exchange): Hit[] {
+async function analyseProbe(
+  reader: ProbeReader,
+  markers: Marker[],
+  probe: Exchange,
+): Promise<Hit[]> {
   const ctHeader = probe.response.getHeader(CONTENT_TYPE_HEADER);
   const nosniffHeader = probe.response.getHeader("X-Content-Type-Options");
   if (!bodyScannable(ctHeader, nosniffHeader, reader.sdk.options)) {
@@ -1207,11 +1225,13 @@ function analyseProbe(reader: ProbeReader, markers: Marker[], probe: Exchange): 
     isSealedInString,
   };
   const hits: Hit[] = [];
+  const pacer = new Pacer(reader.sdk.hooks);
   for (const marker of markers) {
     const hit = analyseMarker(scan, marker);
     if (hit) {
       hits.push(hit);
     }
+    await pacer.pause();
   }
   return hits;
 }
@@ -1631,7 +1651,7 @@ async function relocate(
     if ("error" in settled) {
       continue;
     }
-    analyseProbe(reader, markers, settled.probe);
+    await analyseProbe(reader, markers, settled.probe);
   }
   return relocated;
 }
@@ -1714,7 +1734,7 @@ async function bisectBlocked(
         continue;
       }
       await readyToAnalyse(one.probe, markers, run.sdk);
-      live.push(...analyseProbe(run, markers, one.probe));
+      live.push(...(await analyseProbe(run, markers, one.probe)));
       if (markersIn(one.probe, markers)) {
         continue;
       }
@@ -1838,7 +1858,7 @@ async function runAlternates(
       continue;
     }
     await readyToAnalyse(settled.probe, batch, run.sdk);
-    noteLive(live, analyseProbe(run, batch, settled.probe));
+    noteLive(live, await analyseProbe(run, batch, settled.probe));
     if (!markersIn(settled.probe, batch)) {
       blocked.push(batch);
     }
@@ -1961,7 +1981,7 @@ async function readBatches(
         readout.firstBatchCount = countMarker(settled.probe, markers[0].pre, target.sdk);
         readout.firstProbe = settled.probe;
       }
-      analyseProbe(reader, markers, settled.probe);
+      await analyseProbe(reader, markers, settled.probe);
       if (markers.length > 1 && !markersIn(settled.probe, markers)) {
         readout.blocked.push(markers);
       }

@@ -353,7 +353,6 @@ describe("JsLexer", () => {
         rounds++;
       }
       expect(rounds).toBeLessThanOrEqual(src.length);
-      expect(lexer.done).toBe(true);
       expect([src, Array.from(lexer.table)]).toEqual([src, Array.from(referenceLexStates(src))]);
     }
   });

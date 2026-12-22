@@ -1,7 +1,7 @@
 {
   "encoded-html-text-raw-script-string": 5,
   "example-js-string-unescaped": 1,
-  "foreign-quote-collision": 17,
+  "foreign-quote-collision": 18,
   "generic-header-timing-allow-origin": 1,
   "js-response-sourcemap-comment": 2,
   "js-response-encoded-value-in-string": 2,
@@ -13,8 +13,8 @@
   "unquoted-attr-requoted-on-space": 7,
   "script-string-close-sequence-escaped": 5,
   "unquoted-attr-no-breakout": 4,
-  "large-html-many-reflections": 2690,
-  "large-js-bundle": 1223,
-  "large-json": 599,
-  "large-html-meta-tags": 1004
+  "large-html-many-reflections": 2689,
+  "large-js-bundle": 60,
+  "large-json": 598,
+  "large-html-meta-tags": 659
 }

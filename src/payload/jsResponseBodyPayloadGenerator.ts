@@ -1,11 +1,11 @@
 import type { HookSdk } from "#core/hooks";
 import { JsLexer } from "#payload/jsQuoteTable";
 import type { EngineHooks } from "#core/hooks";
+import { Pacer } from "#utils/pacer";
 import { decodeJsHexUnicodeEscapes, safeDecodeURIComponent } from "#utils/decode";
 
-// prepare() lexes for about this long per turn, checking the clock every LEX_STEPS steps
-// (a step can jump a long string, so steps alone do not bound a turn).
-const LEX_MS_PER_TURN = 50;
+// prepare() looks at the clock every LEX_STEPS steps (a step can jump a long string, so steps
+// alone do not bound a turn).
 const LEX_STEPS = 2_000;
 
 // A JsLexer state: the enclosing quote char, "//", "/*", "regex", or "" in code.
@@ -56,15 +56,9 @@ class JsResponseBodyPayloadGenerator {
    */
   public async prepare(hooks: EngineHooks): Promise<void> {
     const lexer = this.lexerOf();
-    while (!lexer.done) {
-      const until = hooks.now() + LEX_MS_PER_TURN;
-      let isFinished = lexer.advance(LEX_STEPS);
-      while (!isFinished && hooks.now() < until) {
-        isFinished = lexer.advance(LEX_STEPS);
-      }
-      if (!isFinished) {
-        await hooks.yieldToHost();
-      }
+    const pacer = new Pacer(hooks);
+    while (!lexer.advance(LEX_STEPS)) {
+      await pacer.pause();
     }
   }
 
