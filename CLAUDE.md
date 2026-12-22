@@ -70,8 +70,10 @@ are in `.github/workflows/ci.yml` (docs/adr/0014), the hooks in `.pre-commit-con
 - `src/payload/` — context detection and probe payloads for HTML, JS and JSON responses
 - `src/net/` — the per-domain probe limiter
 - `src/stores/`, `src/utils/` — tested-param stores held in `EngineState`, helpers
-- `tests/` — Vitest tests; `tests/fakes/` and `tests/replay/replayHarness.ts` are published as
-  `@pdstat/reflector-core/testing/*` for hosts' tests
+- `src/index.ts`, `tests/testing.ts` — the public entry points, the package root and `./testing`
+  (docs/adr/0026); a new public name goes there and into `tests/publicApi.test.ts`
+- `tests/` — Vitest tests; `tests/fakes/scan.ts` holds the public `scanWith` and `fakeTransport`
+- `examples/` — extensions written against the public entry points only, tested here
 - `contracts/` — the REFLECTOR_DATA schema and the context corpus
 
 `src/` uses no Node, DOM or Caido API and imports only itself and browser-safe packages

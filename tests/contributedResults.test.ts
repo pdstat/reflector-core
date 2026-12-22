@@ -4,7 +4,7 @@ import type { Enricher, GadgetRule } from "#core/enricher";
 import type { ScanResult } from "#core/engine";
 import { DEFAULT_EXTENSIONS, type Extension } from "#core/extensions";
 import type { AnalyzedReflectedParameter } from "#core/types";
-import { check, finding, scanWith } from "#fakes/extensions";
+import { check, finding, scanSite } from "#fakes/extensions";
 
 function finds(...reflections: unknown[]) {
   return check("acme/finds", () =>
@@ -21,7 +21,7 @@ function reflections(result: ScanResult): AnalyzedReflectedParameter[] {
 }
 
 function scanAll(...extensions: Extension[]): Promise<ScanResult> {
-  return scanWith([...DEFAULT_EXTENSIONS, ...extensions]);
+  return scanSite([...DEFAULT_EXTENSIONS, ...extensions]);
 }
 
 const LOW = { ...finding("one"), severity: "low" } as const;
@@ -47,7 +47,7 @@ describe("a contributed check's reflections", () => {
     ["extra that is not JSON", { ...LOW, extra: { "acme/a": new Map() } }, "not JSON"],
     ["a NaN in extra", { ...LOW, extra: { "acme/a": [{ at: NaN }] } }, "not JSON"],
   ])("%s is dropped alone and recorded", async (_what, broken, message) => {
-    const result = await scanWith([finds(broken, finding("kept"))]);
+    const result = await scanSite([finds(broken, finding("kept"))]);
     expect(reflections(result).map((param) => param.name)).toEqual(["kept"]);
     expect(result.errors).toMatchObject([{ extension: "acme/finds", stage: "run" }]);
     expect(result.errors[0]?.message).toContain("reflection 1 dropped: ");
@@ -57,7 +57,7 @@ describe("a contributed check's reflections", () => {
   test("a cycle in extra is refused, not followed forever", async () => {
     const loop: Record<string, unknown> = {};
     loop["self"] = loop;
-    const result = await scanWith([finds({ ...LOW, extra: { "acme/a": loop } })]);
+    const result = await scanSite([finds({ ...LOW, extra: { "acme/a": loop } })]);
     expect(result.errors[0]?.message).toContain("not JSON");
   });
 
@@ -68,14 +68,14 @@ describe("a contributed check's reflections", () => {
       { ...LOW, extra: { "acme/a": { list: [1, "two", null, true] } } },
       UNCONFIRMED,
     ];
-    const result = await scanWith([finds(...kept)]);
+    const result = await scanSite([finds(...kept)]);
     expect(result.errors).toEqual([]);
     expect(reflections(result)).toEqual(kept);
   });
 
   test("a result with no array of reflections fails the check", async () => {
     const broken = check("acme/broken", () => Promise.resolve({ reflections: undefined as never }));
-    const result = await scanWith([broken]);
+    const result = await scanSite([broken]);
     expect(result).toMatchObject({
       status: "complete",
       errors: [{ stage: "run", message: "returned no array of reflections" }],
@@ -94,7 +94,7 @@ describe("a contributed enricher's reflections", () => {
   }
 
   test("a change that breaks one drops the whole output", async () => {
-    const result = await scanWith([finds(LOW), enricher({ severity: "info" })]);
+    const result = await scanSite([finds(LOW), enricher({ severity: "info" })]);
     expect(reflections(result)).toEqual([LOW]);
     expect(result.errors).toEqual([
       {
@@ -109,14 +109,14 @@ describe("a contributed enricher's reflections", () => {
     // Under a built-in id, so its own output is not checked.
     const upstream: Enricher = { ...enricher({ context: "odd label" }), id: "delivery" };
     const extra = { "acme/enricher": 1 };
-    const result = await scanWith([finds(LOW), upstream, enricher({ extra })]);
+    const result = await scanSite([finds(LOW), upstream, enricher({ extra })]);
     expect(reflections(result)).toEqual([{ ...LOW, context: "odd label", extra }]);
     expect(result.errors).toEqual([]);
   });
 
   test("extra data it adds is kept", async () => {
     const extra = { "acme/enricher": "seen" };
-    const result = await scanWith([finds(LOW), enricher({ extra })]);
+    const result = await scanSite([finds(LOW), enricher({ extra })]);
     expect(reflections(result)).toEqual([{ ...LOW, extra }]);
   });
 });

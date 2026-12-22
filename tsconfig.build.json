@@ -9,6 +9,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "tests/testing.ts",
     "tests/fakes/*.ts",
     "tests/replay/replayHarness.ts",
     "tests/contracts/setup.ts"

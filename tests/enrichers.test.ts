@@ -2,7 +2,7 @@ import type { Enricher, SeverityRule } from "#core/enricher";
 import type { ScanResult } from "#core/engine";
 import { DEFAULT_EXTENSIONS } from "#core/extensions";
 import type { AnalyzedReflectedParameter, SeverityTier } from "#core/types";
-import { check, scanWith } from "#fakes/extensions";
+import { check, scanSite } from "#fakes/extensions";
 
 function reflection(
   name: string,
@@ -35,7 +35,7 @@ function severities(result: ScanResult): Record<string, SeverityTier> {
 
 describe("severity rules", () => {
   test("a rule raises a confirmed finding and never lowers one", async () => {
-    const result = await scanWith([
+    const result = await scanSite([
       finds(reflection("raised", "low"), reflection("kept", "critical")),
       rule("acme/high", () => "high"),
     ]);
@@ -43,7 +43,7 @@ describe("severity rules", () => {
   });
 
   test("the highest of several rules wins, and none leaves the finding as it was", async () => {
-    const result = await scanWith([
+    const result = await scanSite([
       finds(reflection("one", "low")),
       rule("acme/none", () => undefined),
       rule("acme/medium", () => "medium"),
@@ -54,13 +54,13 @@ describe("severity rules", () => {
 
   test("an unconfirmed finding stays info", async () => {
     const unconfirmed = reflection("maybe", "info", { confirmed: false });
-    const result = await scanWith([finds(unconfirmed), rule("acme/high", () => "high")]);
+    const result = await scanSite([finds(unconfirmed), rule("acme/high", () => "high")]);
     expect(severities(result)).toEqual({ maybe: "info" });
   });
 
   test("a rule that throws or returns no tier is recorded once and dropped", async () => {
     let asked = 0;
-    const result = await scanWith([
+    const result = await scanSite([
       finds(reflection("one", "low"), reflection("two", "low")),
       rule("acme/broken", () => {
         asked += 1;
@@ -83,9 +83,9 @@ describe("severity rules", () => {
 
   test("rules run before the enrichers, so the gadget follows the raised severity", async () => {
     const tagName = reflection("tag", "low", { context: "Tag Name" });
-    const plain = await scanWith([...DEFAULT_EXTENSIONS, finds(tagName)]);
+    const plain = await scanSite([...DEFAULT_EXTENSIONS, finds(tagName)]);
     expect(reflections(plain)[0]?.gadget).toBe("name-control");
-    const raised = await scanWith([
+    const raised = await scanSite([
       ...DEFAULT_EXTENSIONS,
       finds(tagName),
       rule("acme/high", () => "high"),
@@ -97,7 +97,7 @@ describe("severity rules", () => {
 
 describe("enrichers", () => {
   test("enrichers run in list order, each on the previous one's output", async () => {
-    const result = await scanWith([
+    const result = await scanSite([
       finds(reflection("one", "low")),
       enricher("acme/first", (found) =>
         found.map((param) => ({ ...param, context: "acme/first" })),
@@ -111,7 +111,7 @@ describe("enrichers", () => {
   });
 
   test("one that throws or changes the count is recorded and its output dropped", async () => {
-    const result = await scanWith([
+    const result = await scanSite([
       finds(reflection("one", "low")),
       enricher("acme/broken", () => Promise.reject(new Error("boom"))),
       enricher("acme/dropper", () => []),
@@ -131,7 +131,7 @@ describe("enrichers", () => {
   });
 
   test("an enricher cannot change the reflections it was given in place", async () => {
-    const result = await scanWith([
+    const result = await scanSite([
       finds(reflection("one", "low")),
       enricher("acme/pusher", (found) => {
         (found as AnalyzedReflectedParameter[]).push(reflection("extra", "high"));
@@ -144,7 +144,7 @@ describe("enrichers", () => {
 
   test("an enricher sees the scanned exchange", async () => {
     let host = "";
-    await scanWith([
+    await scanSite([
       finds(reflection("one", "low")),
       enricher("acme/host", (found, ctx) => {
         host = ctx.exchange.request.getHost();

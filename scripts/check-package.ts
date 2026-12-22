@@ -12,6 +12,8 @@ const ROOT_FILES = new Set([
 ]);
 // Vitest setup files call vi.mock, so only a Vitest run can load them.
 const VITEST_ONLY = new Set(["dist/tests/contracts/setup.js"]);
+// The supported entry points, each a target of package.json's exports (docs/adr/0026).
+const ENTRY_POINTS = [PACKAGE, `${PACKAGE}/testing`, `${PACKAGE}/testing/contract`];
 const DIST_PREFIX = "dist/";
 const SOURCE_PREFIX = `${DIST_PREFIX}src/`;
 const TESTING_PREFIX = `${DIST_PREFIX}tests/`;
@@ -66,12 +68,16 @@ async function importProblems(files: string[]): Promise<string[]> {
   if (modules.length === 0) {
     return ["no built module is published: run pnpm build first"];
   }
+  const specifiers = [...ENTRY_POINTS];
   for (const path of modules) {
     const specifier = specifierOf(path);
     if (specifier === undefined) {
       problems.push(`${path} is not reachable through the package's exports`);
-      continue;
+    } else {
+      specifiers.push(specifier);
     }
+  }
+  for (const specifier of specifiers) {
     try {
       await import(specifier);
     } catch (error) {

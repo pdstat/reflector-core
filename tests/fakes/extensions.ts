@@ -1,17 +1,16 @@
-import { createEngine, type ScanResult } from "#core/engine";
+import type { ScanResult } from "#core/engine";
 import type { Check } from "#core/check";
 import type { Extension } from "#core/extensions";
-import { standardHooks } from "#core/hooks";
 import type { HttpResponse, ProbeSpec } from "#core/http";
-import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
-import { createEngineState, type EngineState } from "#core/state";
-import { CAIDO_CAPABILITIES } from "#core/transport";
+import type { EngineState } from "#core/state";
+import type { Transport } from "#core/transport";
 import type { AnalyzedReflectedParameter } from "#core/types";
-import { fakeExchange, fakeRequest, fakeResponse } from "#fakes/caido";
+import { fakeRequest, fakeResponse } from "#fakes/caido";
+import { fakeTransport, freshState, scanWith } from "#fakes/scan";
 
 const PAGE = "<html><body><p>nothing echoed here</p></body></html>";
 
-/** How the fake site behind `scanWith` answers. */
+/** How the fake site behind `scanSite` answers. */
 export interface ScanSetup {
   sent?: ProbeSpec[];
   signal?: AbortSignal;
@@ -44,9 +43,14 @@ function page(body = PAGE, download?: string) {
   return fakeResponse({ body, headers });
 }
 
-/** An engine state that remembers nothing and does not limit the rate. */
-export function freshState(): EngineState {
-  return createEngineState(() => ({ concurrency: 4, rps: 0 }));
+function recordingTo(sent: ProbeSpec[], transport: Transport): Transport {
+  return {
+    ...transport,
+    send: (spec, options) => {
+      sent.push(spec);
+      return transport.send(spec, options);
+    },
+  };
 }
 
 /** A confirmed medium reflection of `name`. */
@@ -77,32 +81,22 @@ function siteOf(setup: ScanSetup) {
 }
 
 /** Scans a page of a fake site with an engine over `extensions`. */
-export function scanWith(
+export function scanSite(
   extensions: readonly Extension[],
   setup: ScanSetup = {},
 ): Promise<ScanResult> {
-  const { sent = [], signal, query = "", state = freshState(), extensionOptions } = setup;
   const { response, answer } = siteOf(setup);
-  const respond = setup.respond ?? answer;
-  const engine = createEngine({
-    options: DEFAULT_ENGINE_OPTIONS,
-    transport: {
-      capabilities: CAIDO_CAPABILITIES,
-      send: (spec) => {
-        sent.push(spec);
-        return Promise.resolve(fakeExchange(respond(spec)));
-      },
-    },
-    hooks: standardHooks(() => undefined),
+  const transport = fakeTransport(setup.respond ?? answer);
+  const request = fakeRequest({ url: `http://checks.example/page${setup.query ?? ""}` });
+  const { signal, state = freshState(), extensionOptions, sent } = setup;
+  return scanWith(extensions, {
+    request,
+    response,
+    transport: sent ? recordingTo(sent, transport) : transport,
     state,
-    extensions,
     extensionOptions,
+    signal,
   });
-  const request = fakeRequest({ url: `http://checks.example/page${query}` });
-  return engine.scan(
-    { request, response },
-    { shouldIncludeUnconfirmed: false, ...(signal ? { signal } : {}) },
-  );
 }
 
 /** The names of a complete scan's reflections. */

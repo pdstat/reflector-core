@@ -19,14 +19,16 @@ version may change the API: pin an exact version.
 ## Use
 
 Requests and responses are objects with the narrow method interfaces in `src/core/http.ts`.
-Until the public entry point is added, modules are imported by path:
+Everything a host or an extension needs is exported by the package root:
 
 ```ts
-import { createEngine } from "@pdstat/reflector-core/core/engine";
-import { DEFAULT_EXTENSIONS } from "@pdstat/reflector-core/core/extensions";
-import { standardHooks } from "@pdstat/reflector-core/core/hooks";
-import { DEFAULT_ENGINE_OPTIONS } from "@pdstat/reflector-core/core/options";
-import { createEngineState } from "@pdstat/reflector-core/core/state";
+import {
+  createEngine,
+  createEngineState,
+  DEFAULT_ENGINE_OPTIONS,
+  DEFAULT_EXTENSIONS,
+  standardHooks,
+} from "@pdstat/reflector-core";
 
 const engine = createEngine({
   options: DEFAULT_ENGINE_OPTIONS,
@@ -73,6 +75,16 @@ To switch a built-in off, leave it out of the list:
 ```ts
 extensions: DEFAULT_EXTENSIONS.filter((extension) => extension.id !== "responseHeaders"),
 ```
+
+## Test
+
+`@pdstat/reflector-core/testing` has fake requests, responses and transport, and `scanWith`, which
+runs one scan with nothing sent to a network. `CONTRIBUTING.md` walks through a complete contributed
+check and its test. `./testing/setup` is a Vitest setup file that checks every REFLECTOR_DATA block
+your tests build, and `./testing/contract` checks one; both need `ajv`.
+
+Modules can also be imported by path until 1.0.0, which removes that
+(`docs/adr/0026-public-entry-points.md`).
 
 ## Development
 

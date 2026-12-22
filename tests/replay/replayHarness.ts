@@ -24,7 +24,6 @@ import { checkSsti } from "#analysis/ssti";
 import { testEngine } from "#fakes/engine";
 import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
 import { buildStructuredDataBlock } from "#analysis/reporting";
-import { unescape as lenientUnescape } from "node:querystring";
 
 // Mirror of packages/frontend/src/core/constants.ts NO_SNIFF_CONTENT_TYPES. The backend has
 // no built-in default -- the frontend pushes this set at runtime -- so the harness must seed
@@ -110,6 +109,30 @@ export interface ReplayFixture {
     noSniffContentTypes?: string[];
     checkJsResponseReflections?: boolean;
   };
+}
+
+const ESCAPED_BYTES = /(?:%[0-9a-f]{2})+/gi;
+const ESCAPED_CHAR = /%[c-f][0-9a-f](?:%[89ab][0-9a-f]){1,3}|%[0-9a-f]{2}/gi;
+const ESCAPED_BYTE_LENGTH = 3;
+
+function decodedOr(escaped: string, fallback: (escaped: string) => string): string {
+  try {
+    return decodeURIComponent(escaped);
+  } catch {
+    return fallback(escaped);
+  }
+}
+
+// Percent-decodes as a lenient server does: a malformed escape stays as it was sent, and each
+// byte that is not UTF-8 becomes U+FFFD.
+function lenientUnescape(text: string): string {
+  return text.replace(ESCAPED_BYTES, (run) =>
+    decodedOr(run, () =>
+      run.replace(ESCAPED_CHAR, (char) =>
+        decodedOr(char, () => "\uFFFD".repeat(char.length / ESCAPED_BYTE_LENGTH)),
+      ),
+    ),
+  );
 }
 
 const SENTINEL = "__REFLECT__";

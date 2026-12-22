@@ -24,7 +24,7 @@ const PARENT_IMPORT = {
   message: "Import through a #subpath import or the package name (docs/adr/0016).",
 };
 
-const TEST_FILES = ["tests/**/*.ts", "eslint-rules/*.test.ts"];
+const TEST_FILES = ["tests/**/*.ts", "examples/**/*.test.ts", "eslint-rules/*.test.ts"];
 
 /** eslint-plugin-sonarjs types its presets loosely; fail loudly if this one stops being flat. */
 function sonarjsRecommended(): Linter.Config {

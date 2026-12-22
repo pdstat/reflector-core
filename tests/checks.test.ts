@@ -1,11 +1,11 @@
 import { scanSdkOf, type Check, type CheckContext, type CheckResult } from "#core/check";
 import { DEFAULT_EXTENSIONS, extensionProblems } from "#core/extensions";
 import type { ProbeSpec } from "#core/http";
-import { check, finding, found, names, scanWith, type ScanSetup } from "#fakes/extensions";
+import { check, finding, found, names, scanSite, type ScanSetup } from "#fakes/extensions";
 
 describe("running checks", () => {
   test("a contributed check's reflections come after the engine's own", async () => {
-    const result = await scanWith([...DEFAULT_EXTENSIONS, check("acme/one", found("one"))]);
+    const result = await scanSite([...DEFAULT_EXTENSIONS, check("acme/one", found("one"))]);
     expect(result).toMatchObject({ status: "complete", errors: [] });
     expect(names(result)).toEqual(["one"]);
   });
@@ -20,7 +20,7 @@ describe("running checks", () => {
       },
       { needs: ["acme/first"] },
     );
-    await scanWith([second, check("acme/first", found("first"))]);
+    await scanSite([second, check("acme/first", found("first"))]);
     expect(seen["acme/first"]?.reflections.map((param) => param.name)).toEqual(["first"]);
   });
 
@@ -36,19 +36,19 @@ describe("running checks", () => {
     );
     const broken = check("acme/broken", () => Promise.reject(new Error("boom")));
     const off = check("acme/off", found("never"), { applies: () => false });
-    await scanWith([reader, broken, off]);
+    await scanSite([reader, broken, off]);
     expect(needs).toEqual([
       { "acme/broken": { reflections: [] }, "acme/off": { reflections: [] } },
     ]);
   });
 
   test("a check that does not apply is skipped without an error", async () => {
-    const result = await scanWith([check("acme/off", found("never"), { applies: () => false })]);
+    const result = await scanSite([check("acme/off", found("never"), { applies: () => false })]);
     expect(result).toMatchObject({ status: "complete", reflections: [], errors: [] });
   });
 
   test("a check that throws is recorded and the others' reflections are kept", async () => {
-    const result = await scanWith([
+    const result = await scanSite([
       check("acme/broken", () => Promise.reject(new Error("boom"))),
       check("acme/fine", found("fine")),
       check("acme/picky", found("never"), {
@@ -72,7 +72,7 @@ describe("running checks", () => {
       await ctx.send(spec);
       return { reflections: [] };
     });
-    await scanWith([prober], { sent });
+    await scanSite([prober], { sent });
     expect(sent.map((spec) => spec.getQuery())).toEqual(["probe=1"]);
   });
 
@@ -83,7 +83,7 @@ describe("running checks", () => {
       await ctx.send(ctx.exchange.request.toSpec());
       return { reflections: [finding("late")] };
     });
-    const result = await scanWith([prober], { signal: host.signal });
+    const result = await scanSite([prober], { signal: host.signal });
     expect(result).toMatchObject({ status: "aborted", errors: [] });
   });
 
@@ -114,14 +114,14 @@ describe("the engine's own checks", () => {
 
   test("a check that needs them sees the params the body echoed", async () => {
     const seen: Array<Readonly<Record<string, CheckResult>>> = [];
-    const result = await scanWith([...DEFAULT_EXTENSIONS, reader(seen)], ECHO);
+    const result = await scanSite([...DEFAULT_EXTENSIONS, reader(seen)], ECHO);
     expect(result.errors).toEqual([]);
     expect(seen[0]?.["responseBody"]?.echoed?.map((param) => param.key)).toEqual(["q"]);
     expect(seen[0]?.["responseHeaders"]?.echoed).toEqual([]);
   });
 
   test("a header reflection is graded by what the body echoes", async () => {
-    const result = await scanWith(DEFAULT_EXTENSIONS, { ...ECHO, isNamingDownload: true });
+    const result = await scanSite(DEFAULT_EXTENSIONS, { ...ECHO, isNamingDownload: true });
     const contexts =
       result.status === "complete" ? result.reflections.map((param) => param.context) : [];
     expect(contexts).toContain("Content-Disposition Control (filename, body reflection)");
@@ -131,7 +131,7 @@ describe("the engine's own checks", () => {
     async function templateProbes(...leftOut: string[]): Promise<number> {
       const sent: ProbeSpec[] = [];
       const kept = DEFAULT_EXTENSIONS.filter((extension) => !leftOut.includes(extension.id));
-      const result = await scanWith(kept, { ...ECHO, sent });
+      const result = await scanSite(kept, { ...ECHO, sent });
       expect(result).toMatchObject({ status: "complete", errors: [] });
       return sent.filter((spec) => /\{\{|%7B%7B/i.test(spec.getQuery())).length;
     }
@@ -161,7 +161,7 @@ describe("extensionProblems for checks", () => {
     );
     const extensions = [reader, check("acme/late", found("late"))];
     expect(extensionProblems(extensions)).toEqual([]);
-    await scanWith(extensions);
+    await scanSite(extensions);
     expect(needs["acme/missing"]).toEqual({ reflections: [] });
     expect(needs["acme/late"]?.reflections.map((param) => param.name)).toEqual(["late"]);
   });
@@ -192,7 +192,7 @@ describe("extensionProblems for checks", () => {
   });
 
   test("createEngine throws on them", () => {
-    expect(() => scanWith([check("acme/a", found(), { needs: ["acme/a"] })])).toThrow(
+    expect(() => scanSite([check("acme/a", found(), { needs: ["acme/a"] })])).toThrow(
       /checks need each other/,
     );
   });
