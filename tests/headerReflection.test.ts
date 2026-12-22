@@ -448,7 +448,7 @@ describe("checkHeaderReflections", () => {
     // Server reflects the controlled value as a trailing query parameter, while the value
     // also appears incidentally in the HOST ("abc123.cdn..."). The real position is query.
     const sdk = respondingTo((query) => ({
-      Location: `https://abc123.cdn.example.com/u?z=1&${query}`,
+      Location: `https://abc123.cdn.example.com/u?z=1&${decodeURIComponent(query)}`,
     }));
     // Baseline Location contains the original value "abc123" inside the host.
     const response = makeResponse({ Location: "https://abc123.cdn.example.com/u?z=1&p=abc123" });
