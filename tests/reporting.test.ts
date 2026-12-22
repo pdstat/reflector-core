@@ -1196,7 +1196,7 @@ describe("generateReport - standalone JS response PoC", () => {
   });
 
   test.each([
-    [["*/"], "Block comment ended by `*/`: code execution", "*/alert(1)/*"],
+    [["*/"], "Block comment ended by `*/`: code execution", "*/;alert(1);/*"],
     [["\n"], "Line comment ended by `\\n`: code execution", "%0Aalert(1)//"],
     [["\u2028"], "Line comment ended by `U+2028`: code execution", "%E2%80%A8alert(1)//"],
   ])(
@@ -1470,10 +1470,10 @@ describe("trapped handler and javascript: URL values", () => {
     expect(out).toContain("Test: `%0Aalert(1)//`");
   });
 
-  test("an event handler string uses its own quote and an entity line break", () => {
+  test("an event handler string uses its own quote, its comment a line break", () => {
     expect(report("Event Handler Attribute", ['"', "("], '"')).toContain('Test: `"-alert(1)-"`');
     expect(report("Event Handler Attribute", ["\n", "("], "comment")).toContain(
-      "Test: `&#10;alert(1)//`",
+      "Test: `%0Aalert(1)//`",
     );
   });
 

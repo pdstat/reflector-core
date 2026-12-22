@@ -6,6 +6,7 @@
   "example-js-string-unescaped": 1,
   "foreign-quote-collision": 18,
   "generic-header-timing-allow-origin": 1,
+  "handler-comment": 2,
   "html-comment": 1,
   "js-chance-quote": 18,
   "js-dquote-escaped": 7,

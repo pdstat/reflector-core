@@ -95,7 +95,7 @@ function tierLabel(tier: SeverityTier): string {
 // JsResponseBodyPayloadGenerator), with a payload that runs code after it. The line
 // breaks are given URL-encoded: a raw one cannot be shown in the report.
 const INERT_ENDS = [
-  { ch: "*/", what: "Block comment", payload: "*/alert(1)/*" },
+  { ch: "*/", what: "Block comment", payload: "*/;alert(1);/*" },
   { ch: "\n", what: "Line comment", payload: "%0Aalert(1)//" },
   { ch: "\u2028", what: "Line comment", payload: "%E2%80%A8alert(1)//" },
 ];
@@ -1521,7 +1521,7 @@ function jsTrapSite(param: AnalyzedReflectedParameter): JsTrapSite | undefined {
   return {
     trap,
     where: isJsUri ? "javascript: URL" : "event handler",
-    lineBreak: isJsUri ? "%0A" : "&#10;",
+    lineBreak: payloadForm(param.variants?.[LINE_FEED]) ?? "%0A",
   };
 }
 
