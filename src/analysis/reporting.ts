@@ -184,22 +184,28 @@ function nameSeparator(chars: string[]): string | undefined {
 
 function tagNamePayload(chars: string[]): string | undefined {
   const sepText = nameSeparator(chars);
-  if (sepText && chars.includes(EQUALS)) {
-    return `img${sepText}src=x${sepText}onerror=alert(1)${sepText}x`;
+  if (!sepText || !chars.includes(EQUALS)) {
+    return undefined;
   }
-  return undefined;
+  // A "/" does not end the unquoted value before it, so one attribute has to do.
+  return sepText === SLASH ? `svg/onload=alert(1)` : `img src=x onerror=alert(1) x`;
 }
 
 function attributeNamePayload(chars: string[], context: string): string | undefined {
-  const isPartial = context.toLowerCase().includes(PARTIAL_MARK);
+  if (!chars.includes(EQUALS)) {
+    return undefined;
+  }
   const sepText = nameSeparator(chars);
-  if (sepText && chars.includes(EQUALS)) {
-    return `x${sepText}onfocus=alert(1)${sepText}autofocus${sepText}x`;
+  if (sepText === SPACE) {
+    return `x tabindex=1 autofocus onfocus=alert(1) x`;
   }
-  if (!isPartial && chars.includes(EQUALS)) {
-    return `onfocus=alert(1)`;
+  // A "/" only separates attributes after a quoted value.
+  if (sepText && hasQuoteChar(chars)) {
+    const quote = breakingQuote(context, chars);
+    return `x/tabindex=${quote}1${quote}/autofocus/onfocus=${quote}alert(1)${quote}/x`;
   }
-  return undefined;
+  const isPartial = context.toLowerCase().includes(PARTIAL_MARK);
+  return isPartial ? undefined : `onfocus=alert(1)`;
 }
 
 function nameOrDataBlockPayload(
