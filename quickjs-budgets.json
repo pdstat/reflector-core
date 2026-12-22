@@ -15,6 +15,7 @@
   "json-structure-error-string": 1,
   "nested-json-in-js-string": 12,
   "quoted-attr-raw-lt": 3,
+  "redirect-scheme": 1,
   "unquoted-attr-requoted-on-space": 7,
   "script-string-close-sequence-escaped": 5,
   "style-attr-unquoted-nospace": 3,

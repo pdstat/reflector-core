@@ -32,6 +32,7 @@ const SPACE = " ";
 const LESS_THAN = "<";
 const GREATER_THAN = ">";
 const SLASH = "/";
+const COLON = ":";
 const EQUALS = "=";
 const DOUBLE_QUOTE = '"';
 const SINGLE_QUOTE = "'";
@@ -1027,6 +1028,11 @@ function userinfoRedirectAssessment(chars: string[]): string {
   return "User name in the redirect URL: the browser still goes to the site's host";
 }
 
+// Whether a value that starts a URL can carry a scheme and host of its own.
+function namesHost(chars: string[]): boolean {
+  return chars.includes(COLON) && chars.includes(SLASH);
+}
+
 // The assessment for a value in the scheme or authority of a redirect URL.
 function authorityRedirectAssessment(
   position: RedirectPosition | undefined,
@@ -1036,7 +1042,9 @@ function authorityRedirectAssessment(
     case "full-url":
       return "Open redirect — full URL control";
     case "scheme":
-      return "Scheme injection — protocol manipulation";
+      return namesHost(chars)
+        ? "Open redirect — the value starts the URL, so it can name the host too"
+        : "Scheme injection — protocol manipulation";
     case "host":
       return "Open redirect — host control";
     case HOST_SUFFIX:
@@ -1404,7 +1412,7 @@ function authorityTestPayload(
     case "full-url":
       return { payload: "https://evil.com/" };
     case "scheme":
-      return { payload: "http" };
+      return { payload: namesHost(chars) ? "https://evil.com/" : undefined };
     case "host":
       return { payload: "evil.com" };
     case HOST_SUFFIX:
