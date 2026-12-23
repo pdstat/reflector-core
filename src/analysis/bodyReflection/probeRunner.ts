@@ -7,7 +7,7 @@ import type { HttpRequest, Exchange } from "#core/http";
 import { randomValue, findMatches } from "#utils/text";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { encodeForSource, mutateParamValue } from "#utils/query";
-import { bodyScannable, isEventStream, isXmlContentType } from "#utils/http";
+import { bodyScannable, isEventStream, isJsonText, isXmlContentType } from "#utils/http";
 import { allowedDetectionContextsFor, isLiteralContext } from "#utils/contexts";
 import { classifySeverity } from "#analysis/scoring";
 import { CONTEXT, prettyPrintContext, toCanonical } from "#analysis/contextMap";
@@ -79,7 +79,6 @@ const BACKSLASH = "\\";
 const OPEN_PAREN = "(";
 const URL_HOST_LABEL = "URL Host";
 const HOST_CONTROL = "host";
-const JSON_MIME = "application/json";
 const NESTED_STRING_TRAP = "NestedString";
 const LINE_COMMENT_TRAP = "LineComment";
 const SRCDOC_NESTED_ATTR_FLAG = "srcdocNestedAttr:";
@@ -114,6 +113,10 @@ interface ProbeContextInfo {
   payload: string[];
   context: string[];
   hostSinks?: UrlSinkHit[];
+  // How often the value stood in the baseline body.
+  baselineCount?: number;
+  // Whether `context` is what a marker of the param's own stands in.
+  isReread?: boolean;
 }
 
 export interface ProbeResult {
@@ -121,6 +124,8 @@ export interface ProbeResult {
   reflected: boolean;
   successfulChars: Set<string>;
   bestContext: string;
+  // Every context the param reaches, where a probe read them again (see relocate).
+  contexts?: string[];
   // Reflection count of the first batch's leading marker, so a confirmed param does
   // not need a separate count probe. Absent when the first batch got no response.
   firstBatchCount?: CountProbeResult | undefined;
@@ -1040,7 +1045,7 @@ function newDetector(probe: Exchange): Detector {
   const probeBody = probe.response.getBody()?.toText() || "";
   const normalizedContentType = nonBlankHeaderValue(ctHeader) ?? "";
   const contentType = normalizedContentType.toLowerCase();
-  if (contentType.startsWith(JSON_MIME)) {
+  if (isJsonText(contentType)) {
     return new JsonResponseBodyPayloadGenerator(probeBody);
   }
   if (isJsContentType(contentType)) {
@@ -1661,45 +1666,38 @@ function freshState(bestContext: string): ProbeState {
   };
 }
 
-// Whether a script response holds the marker only in contexts the label does not name: the
-// baseline value also stood elsewhere by chance. A char that ends a comment puts the rest of
-// its batch in code, so some markers can still come back in the context named.
-function isMisnamedInScript(label: string, marker: string | undefined, probe?: Exchange) {
-  if (!marker || !probe) {
-    return false;
-  }
-  const detector = detectorFor(probe);
-  if (!(detector instanceof JsResponseBodyPayloadGenerator)) {
-    return false;
-  }
-  const around = detector.contextsAround(marker);
-  return around.size > 0 && !around.has(toCanonical(label) ?? label);
+// Whether the baseline held the value more often than the param puts it there: the page's own
+// words, or another param with the same value, can then have given the label.
+function hasForeignCopies(contextInfo: ProbeContextInfo, readout: BatchReadout): boolean {
+  const own = readout.firstBatchCount?.matches.length ?? 0;
+  return own > 0 && own < (contextInfo.baselineCount ?? 0);
 }
 
-// When the markers came back only outside the context chosen from the baseline, reads the
-// batches again from a fresh state in the context they did come back in. The contextInfo
-// to probe on with: the one given, or with that context's contexts.
+// When the label chosen from the baseline may not be the param's own, reads the contexts again
+// around a marker, and the batches from a fresh state if that gives another label. The
+// contextInfo to probe on with: the one given, or with the contexts the marker stands in.
 async function relocate(
   target: ProbeTarget,
   contextInfo: ProbeContextInfo,
-  probed: { state: ProbeState; batches: SentBatch[]; firstProbe: Exchange | undefined },
+  probed: { state: ProbeState; batches: SentBatch[]; readout: BatchReadout },
 ): Promise<ProbeContextInfo> {
-  const { state, batches, firstProbe } = probed;
-  const isMisnamed =
-    state.confirmed && isMisnamedInScript(state.bestContext, firstMarkerOf(batches), firstProbe);
+  const { state, batches, readout } = probed;
   const landed =
-    isMisnamed || landedOnlyElsewhere(state)
+    landedOnlyElsewhere(state) || hasForeignCopies(contextInfo, readout)
       ? await landedContext(target.sdk, target.request, target.param)
       : undefined;
   if (!landed) {
     return contextInfo;
+  }
+  const relocated = { ...contextInfo, context: landed.context, isReread: true };
+  if (landed.label === state.bestContext) {
+    return relocated;
   }
   target.sdk.hooks.log(
     `[Reflector++] ${target.param.key} markers came back only in ${landed.label}, ` +
       `not in ${state.bestContext} (a baseline match where the param never reaches)`,
   );
   Object.assign(state, freshState(landed.label));
-  const relocated = { ...contextInfo, context: landed.context };
   const reader = { ...target, contextInfo: relocated, state };
   for (const { markers, outcome } of batches) {
     const settled = await outcome;
@@ -2277,7 +2275,7 @@ export async function runProbes(
   contextInfo = await relocate(target, contextInfo, {
     state,
     batches,
-    firstProbe: readout.firstProbe,
+    readout,
   });
   const run = { ...target, contextInfo, state };
   const { successfulChars, liveElsewhere } = state;
@@ -2324,6 +2322,7 @@ export async function runProbes(
     alternates,
     charsetEscapes: wasCharsetEscapeLive,
     jsTrap,
+    contexts: contextInfo.isReread ? contextInfo.context : undefined,
   });
 }
 
@@ -2349,6 +2348,7 @@ interface ProbeFindings {
   alternates: AlternatesOutcome | undefined;
   charsetEscapes: boolean | undefined;
   jsTrap: JsTrap | undefined;
+  contexts: string[] | undefined;
 }
 
 function probeResult(found: ProbeFindings): ProbeResult {
@@ -2369,6 +2369,7 @@ function probeResult(found: ProbeFindings): ProbeResult {
     ...(alternates?.refused ? { refusedForms: alternates.refused } : {}),
     ...(found.charsetEscapes !== undefined ? { charsetEscapes: found.charsetEscapes } : {}),
     ...(jsTrap ? { jsTrap } : {}),
+    ...(found.contexts ? { contexts: found.contexts } : {}),
   };
 }
 

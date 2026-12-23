@@ -95,7 +95,7 @@ class JsonResponseBodyPayloadGenerator {
     const payloadSet = new Set<string>(['"', ",", "}", "]", ":"]);
     const contextSet = new Set<JsonContext>();
     const markerBase = safeDecodeURIComponent(safeDecodeURIComponent(reflectedValue));
-    for (const marker of this.variantsOf(markerBase)) {
+    for (const marker of new Set([...this.variantsOf(markerBase), reflectedValue])) {
       if (!marker) {
         continue;
       }

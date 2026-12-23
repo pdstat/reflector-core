@@ -51,6 +51,31 @@ function targetValues(original: string, host: string, site: RedirectSite): strin
     : [`https://${host}`, `//${host}`, `${otherScheme}/${host}`];
 }
 
+// A server that strips leading slashes can keep a leading backslash, which a browser reads as
+// one; it sends the backslash percent-encoded, as here.
+function pathShapes(canary: string, site: RedirectSite): RedirectShape[] {
+  const backslash = { value: `%5C${canary}`, end: canary, test: "%5Cevil%2ecom", raw: true };
+  return site.canSendDoubleSlashPath
+    ? [{ value: `/${canary}`, end: canary, test: "/evil%2ecom", raw: true }, backslash]
+    : [backslash];
+}
+
+/** The values that show whether a leading slash or backslash reaches the redirect. */
+export function leadingSlashShapes(
+  param: RequestParameter,
+  canary: string,
+  site: RedirectSite,
+): RedirectShape[] {
+  if (param.source === SOURCE.Path) {
+    return pathShapes(canary, site);
+  }
+  return [SLASH, "\\"].map((lead) => ({
+    value: `${lead}${canary}`,
+    end: canary,
+    test: `${lead}evil.com`,
+  }));
+}
+
 export function redirectShapes(
   param: RequestParameter,
   original: string,
@@ -62,9 +87,7 @@ export function redirectShapes(
   // ("/style.css") still redirects it, so the test's dot is percent-encoded: the browser
   // decodes it in the host.
   if (param.source === SOURCE.Path) {
-    return site.canSendDoubleSlashPath
-      ? [{ value: `/${canary}`, end: canary, test: "/evil%2ecom", raw: true }]
-      : [];
+    return pathShapes(canary, site);
   }
   if (original.length < MIN_TARGET_LEN && !/[/:]/.test(original)) {
     return [];

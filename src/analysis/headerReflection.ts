@@ -7,6 +7,7 @@ import {
   type RedirectPosition,
   SEVERITY_ORDER,
   type SeverityTier,
+  SOURCE,
 } from "#core/types";
 import { classifySeverity } from "#analysis/scoring";
 import { enumerateRequestParameters } from "#utils/params";
@@ -15,9 +16,15 @@ import { ResponseHeaderPayloadGenerator } from "#payload/responseHeaderPayloadGe
 import {
   classifyRedirectSeverity,
   detectRedirectPosition,
+  redirectPathOf,
   type PageScheme,
 } from "#analysis/redirectAnalysis";
-import { type RedirectShape, type RedirectSite, redirectShapes } from "#analysis/redirectShapes";
+import {
+  leadingSlashShapes,
+  type RedirectShape,
+  type RedirectSite,
+  redirectShapes,
+} from "#analysis/redirectShapes";
 import { isScanAborted, type ScanSdk, whenAborted, isAborted } from "#core/scan";
 import type { TransportCapabilities } from "#core/transport";
 import { buildEndpoint, pageSchemeOf } from "#utils/http";
@@ -27,8 +34,9 @@ import { dispositionLabel, dispositionPosition } from "#analysis/responseHeaders
 import { type CrlfResult, crlfLabel, runCrlfLadder } from "#analysis/crlf";
 import { randomValue } from "#utils/text";
 import { safeDecodeURIComponent } from "#utils/decode";
+import { PATH_SOURCE_ID } from "#utils/requestSources";
 import { encodeForSource, mutateParamValue, setPathSegment } from "#utils/query";
-import { redirectNameParams } from "#analysis/redirectNames";
+import { redirectNameParams, redirectPathParams } from "#analysis/redirectNames";
 
 const ALLOW_ORIGIN_HEADER = "access-control-allow-origin";
 const CONTENT_DISPOSITION_HEADER = "content-disposition";
@@ -263,6 +271,8 @@ export type HeaderProbe = {
   probeServed?: ProbeServed | undefined;
   // The test value of the redirect shape this probe sent (analysis/redirectShapes.ts).
   redirectTest?: string | undefined;
+  // Set where the shaped targets settled the position the canary alone suggests.
+  redirectPosition?: RedirectPosition;
 };
 
 // Which of `headerNames` hold the canary in `headers`, in the order of `headerNames`.
@@ -530,6 +540,16 @@ function needleIn(value: string, needles: string[]): string {
   return needles.find((needle) => lower.includes(needle.toLowerCase())) ?? needles[0] ?? "";
 }
 
+// Whether the redirect only sends a path with "//" to the same path with "/": the server
+// tidies every such path, and copies nothing of a path without one.
+function isSlashCleanUp(path: string, name: string, headers: HeaderProbe["probeHeaders"]) {
+  const tidied = path.replace(/\/{2,}/g, "/");
+  return (
+    tidied !== path &&
+    [headers[name]].flat().some((value) => redirectPathOf(value ?? "", name) === tidied)
+  );
+}
+
 // One probe of a redirect with a shaped target (analysis/redirectShapes.ts) in place of the
 // value. It carries no test chars: the position of its canary is what it measures.
 async function sendRedirectShape(
@@ -549,7 +569,8 @@ async function sendRedirectShape(
   try {
     const { response } = await sdk.requests.send(spec);
     const headers = response.getHeaders();
-    const confirmed = headersCarrying(headers, redirects, canary);
+    const carrying = headersCarrying(headers, redirects, canary);
+    const confirmed = carrying.filter((name) => !isSlashCleanUp(spec.getPath(), name, headers));
     const probeServed = servedOf(response);
     return {
       confirmed,
@@ -679,6 +700,33 @@ async function proveFullUrl(
   return ctx.plain;
 }
 
+// The plain probe holds "/" inside its value, right after the redirect's own leading "/": a
+// server can still strip a leading one. The shape that leaves the site is the test. When none
+// does, the value only sets the path; a probe that failed or cannot be sent leaves the claim.
+async function proveLeadingSlash(
+  request: HttpRequest,
+  param: RequestParameter,
+  potential: string[],
+  sdk: ScanSdk,
+  ctx: RedirectContext & { plain: HeaderProbe },
+): Promise<HeaderProbe> {
+  const redirects = potential.filter((header) => REDIRECT_HEADER.test(header));
+  const canary = `hdrcanary${randomValue(sdk.hooks, CANARY_LENGTH)}`;
+  const site = siteOf(request, sdk.capabilities);
+  let isDecided = param.source !== SOURCE.Path || site.canSendDoubleSlashPath;
+  for (const shape of leadingSlashShapes(param, canary, site)) {
+    if (isAborted(sdk.scan)) {
+      return ctx.plain;
+    }
+    const probe = await sendRedirectShape(request, param, redirects, sdk, { shape, canary });
+    if (redirectReach(probe, ctx)?.rank === SEVERITY_ORDER.high) {
+      return { ...ctx.plain, redirectTest: probe.redirectTest };
+    }
+    isDecided &&= !probe.failed;
+  }
+  return isDecided ? { ...ctx.plain, redirectPosition: "path" } : ctx.plain;
+}
+
 // A server that checks a redirect target refuses the plain probe (a canary and test chars is
 // no URL), and one that copies the path along puts it after the leading "/". Either way the
 // redirect is probed with the targets it may take. Other headers the plain probe confirmed
@@ -701,6 +749,9 @@ async function probeHeaderValue(
   if (reach?.position === "full-url") {
     return proveFullUrl(request, param, potential, sdk, { ...ctx, plain: probe });
   }
+  if (isLeadingSlashClaim(reach)) {
+    return proveLeadingSlash(request, param, potential, sdk, { ...ctx, plain: probe });
+  }
   if (isSettledReach(reach)) {
     return probe;
   }
@@ -712,6 +763,11 @@ async function probeHeaderValue(
 }
 
 type RedirectReach = ReturnType<typeof redirectReach>;
+
+// High only because "/" or a backslash came back right after the redirect's own "/".
+function isLeadingSlashClaim(reach: RedirectReach): boolean {
+  return reach?.position === "path-root" && reach.rank === SEVERITY_ORDER.high;
+}
 
 // A plain probe that already left the site, or reached a position no shaped target improves.
 function isSettledReach(reach: RedirectReach): boolean {
@@ -855,13 +911,15 @@ async function headerVerdict(
         corsExposureOf(request, response, hdrs, probe.probeServed),
       )
     : undefined;
-  const redirectPosition = redirectPositionOf(
-    probe.confirmed,
-    { canary: probe.canary, valueEnd: probe.valueEnd, headers: probe.probeHeaders },
-    hdrs,
-    candidate.needles,
-    scan.scheme,
-  );
+  const redirectPosition =
+    probe.redirectPosition ??
+    redirectPositionOf(
+      probe.confirmed,
+      { canary: probe.canary, valueEnd: probe.valueEnd, headers: probe.probeHeaders },
+      hdrs,
+      candidate.needles,
+      scan.scheme,
+    );
   let label = "Response Header";
   let severity = classifySeverity({
     confirmed: true,
@@ -966,6 +1024,9 @@ export async function checkHeaderReflections(
   params: RequestParameter[] = [
     ...enumerateRequestParameters(request, sdk, response.getCode(), false),
     ...redirectNameParams(request, response),
+    ...(sdk.inputSources.some(({ id }) => id === PATH_SOURCE_ID)
+      ? redirectPathParams(request, response)
+      : []),
   ],
 ): Promise<ReflectedParameter[]> {
   const confirmed: ReflectedParameter[] = [];

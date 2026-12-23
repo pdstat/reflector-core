@@ -461,7 +461,6 @@ function anyRule(rules: Rule[], inp: SeverityInputs, canonical: string): boolean
 // (Timing-Allow-Origin, vendor X-* headers, ...) injects nothing by itself: both are low.
 function remainingSeverity(canonical: string): SeverityTier {
   const medium = [
-    CONTEXT.HTML_BASE_INJECTION,
     CONTEXT.CSS,
     CONTEXT.CSS_IN_QUOTE,
     CONTEXT.JSON_STRUCTURE,

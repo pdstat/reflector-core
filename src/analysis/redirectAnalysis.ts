@@ -25,6 +25,12 @@ function extractUrl(headerValue: string, headerName: string): string {
   return headerValue;
 }
 
+// The path of a redirect URL: no scheme, host, query or fragment.
+export function redirectPathOf(headerValue: string, headerName: string): string {
+  const url = extractUrl(headerValue, headerName).trim();
+  return url.replace(/^(?:https?:)?\/\/[^/?#]*/i, "").split(/[?#]/)[0] ?? "";
+}
+
 // The scheme of the page the redirect is served on: a URL that names a scheme resolves
 // against it.
 export type PageScheme = "http" | "https";
