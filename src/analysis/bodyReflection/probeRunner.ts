@@ -7,7 +7,7 @@ import type { HttpRequest, Exchange } from "#core/http";
 import { randomValue, findMatches } from "#utils/text";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { encodeForSource, mutateParamValue } from "#utils/query";
-import { bodyScannable, isEventStream, isXmlContentType } from "#utils/http";
+import { bodyScannable, isEventStream, isJsonText, isXmlContentType } from "#utils/http";
 import { allowedDetectionContextsFor, isLiteralContext } from "#utils/contexts";
 import { classifySeverity } from "#analysis/scoring";
 import { CONTEXT, prettyPrintContext, toCanonical } from "#analysis/contextMap";
@@ -79,7 +79,6 @@ const BACKSLASH = "\\";
 const OPEN_PAREN = "(";
 const URL_HOST_LABEL = "URL Host";
 const HOST_CONTROL = "host";
-const JSON_MIME = "application/json";
 const NESTED_STRING_TRAP = "NestedString";
 const LINE_COMMENT_TRAP = "LineComment";
 const SRCDOC_NESTED_ATTR_FLAG = "srcdocNestedAttr:";
@@ -1040,7 +1039,7 @@ function newDetector(probe: Exchange): Detector {
   const probeBody = probe.response.getBody()?.toText() || "";
   const normalizedContentType = nonBlankHeaderValue(ctHeader) ?? "";
   const contentType = normalizedContentType.toLowerCase();
-  if (contentType.startsWith(JSON_MIME)) {
+  if (isJsonText(contentType)) {
     return new JsonResponseBodyPayloadGenerator(probeBody);
   }
   if (isJsContentType(contentType)) {

@@ -15,6 +15,8 @@ import {
   isEventStream,
   pageSchemeOf,
   isJsContentType,
+  isJsonText,
+  isRscFlight,
   isXmlContentType,
   nonBlankHeaderValue,
 } from "#utils/http";
@@ -52,7 +54,6 @@ import {
 import { SEVERITY_ORDER } from "#core/types";
 
 const JSON_MIME = "application/json";
-const RSC_FLIGHT_MIME = "text/x-component";
 const SEMICOLON = ";";
 
 type ReflectedParameter = AnalyzedReflectedParameter;
@@ -265,7 +266,7 @@ export async function checkBodyParams(
   const isJsResponse = isJsContentType(rawContentType);
   const structured = structuredKind(rawContentType);
   const payloadGenerator = payloadGeneratorFor(bodyText, {
-    isJson: isJsonResponse,
+    isJson: isJsonText(rawContentType),
     isJs: isJsResponse,
     structured,
   });
@@ -285,7 +286,7 @@ export async function checkBodyParams(
     scriptLike: isJsResponse || isJsonResponse,
     // Analyzed for reflections but NOT rendered as HTML by the browser (e.g. Next.js RSC
     // flight payloads), so any tag-injection there is not executable -- scored conservatively.
-    isNonRenderedBody: contentTypeBase === RSC_FLIGHT_MIME || isDownload(response, params),
+    isNonRenderedBody: isRscFlight(rawContentType) || isDownload(response, params),
     logUnconfirmed: shouldLogUnconfirmed,
     reflectedOut,
     noCharset: lacksCharset(response, bodyText),

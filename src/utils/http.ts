@@ -65,6 +65,19 @@ export function isXmlContentType(raw: HeaderValue): boolean {
   return XML_CONTENT_TYPES.has(baseContentType(raw));
 }
 
+const JSON_TYPE = "application/json";
+const RSC_FLIGHT_TYPE = "text/x-component";
+
+/** A React Server Components payload: rows of JSON, never rendered as a page. */
+export function isRscFlight(raw: HeaderValue): boolean {
+  return baseContentType(raw) === RSC_FLIGHT_TYPE;
+}
+
+/** Whether the payload generators read a body as JSON. */
+export function isJsonText(raw: HeaderValue): boolean {
+  return baseContentType(raw) === JSON_TYPE || isRscFlight(raw);
+}
+
 const EVENT_STREAM_TYPE = "text/event-stream";
 const NOSNIFF = "nosniff";
 
