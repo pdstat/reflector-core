@@ -82,15 +82,19 @@ export function servedFromCache(response: HttpResponse): boolean {
   });
 }
 
+// A cache keeps none of these for the next visitor: no-cache makes it ask the server again.
+// With field names (no-cache="Set-Cookie") only those fields are held back.
+const UNSHARED = /no-store|private|no-cache(?!\s*=)/;
+
 // A cache in front of the response stored it or would: it reports a cache status or an Age,
-// or the response's own headers let a shared cache keep it. A response marked private or
-// no-store counts only when a cache demonstrably served it anyway.
+// or the response's own headers let a shared cache keep it. A response marked private,
+// no-store or no-cache counts only when a cache demonstrably served it anyway.
 export function isCacheable(response: HttpResponse, now: number): boolean {
   if (headerText(response, "vary")?.includes("*")) {
     return false;
   }
   const cacheControl = headerText(response, "cache-control") ?? "";
-  if (/no-store|private/.test(cacheControl)) {
+  if (UNSHARED.test(cacheControl)) {
     return servedFromCache(response);
   }
   if (headerText(response, "age") !== undefined) {
