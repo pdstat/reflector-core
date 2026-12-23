@@ -420,17 +420,22 @@ function isSegmentSkipped(seg: string): boolean {
   );
 }
 
+function allPathParams(spec: ProbeSpec): FoundParam[] {
+  const segments = spec.getPath().split("/").filter(Boolean);
+  return segments.map((segment, index) => {
+    const seg = safeDecodeURIComponent(segment);
+    return { key: `path:${String(index)}:${seg}`, value: seg, source: "Path" };
+  });
+}
+
 /** The path's segments, but for short, numeric and structural ones. */
 export function pathParams(spec: ProbeSpec): FoundParam[] {
-  const segments = spec.getPath().split("/").filter(Boolean);
-  const found: FoundParam[] = [];
-  for (const [index, segment] of segments.entries()) {
-    const seg = safeDecodeURIComponent(segment);
-    if (!isSegmentSkipped(seg)) {
-      found.push({ key: `path:${String(index)}:${seg}`, value: seg, source: "Path" });
-    }
-  }
-  return found;
+  return allPathParams(spec).filter(({ value = "" }) => !isSegmentSkipped(value));
+}
+
+/** The short, numeric and structural segments that pathParams leaves out. */
+export function skippedPathParams(spec: ProbeSpec): FoundParam[] {
+  return allPathParams(spec).filter(({ value = "" }) => isSegmentSkipped(value));
 }
 
 // The scan's errors are optional: an enumeration outside a scan only logs a failing source.

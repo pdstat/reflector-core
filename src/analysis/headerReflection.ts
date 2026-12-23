@@ -27,8 +27,9 @@ import { dispositionLabel, dispositionPosition } from "#analysis/responseHeaders
 import { type CrlfResult, crlfLabel, runCrlfLadder } from "#analysis/crlf";
 import { randomValue } from "#utils/text";
 import { safeDecodeURIComponent } from "#utils/decode";
+import { PATH_SOURCE_ID } from "#utils/requestSources";
 import { encodeForSource, mutateParamValue, setPathSegment } from "#utils/query";
-import { redirectNameParams } from "#analysis/redirectNames";
+import { redirectNameParams, redirectPathParams } from "#analysis/redirectNames";
 
 const ALLOW_ORIGIN_HEADER = "access-control-allow-origin";
 const CONTENT_DISPOSITION_HEADER = "content-disposition";
@@ -966,6 +967,9 @@ export async function checkHeaderReflections(
   params: RequestParameter[] = [
     ...enumerateRequestParameters(request, sdk, response.getCode(), false),
     ...redirectNameParams(request, response),
+    ...(sdk.inputSources.some(({ id }) => id === PATH_SOURCE_ID)
+      ? redirectPathParams(request, response)
+      : []),
   ],
 ): Promise<ReflectedParameter[]> {
   const confirmed: ReflectedParameter[] = [];
