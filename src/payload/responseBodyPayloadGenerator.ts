@@ -2871,11 +2871,35 @@ class ResponseBodyPayloadGenerator {
   public generate(sdk: HookSdk, reflectedValue: string): { payload: string[]; context: string[] } {
     // Two-step decode (intentional) mirrors original logic: handle double-encoded inputs.
     // A step that is not valid percent-encoding (a literal "%") keeps its input.
-    reflectedValue = safeDecodeURIComponent(reflectedValue);
-    sdk.hooks.log(`[Reflector++] Generating payloads for reflected value: ${reflectedValue}`);
-    reflectedValue = safeDecodeURIComponent(reflectedValue);
+    const once = safeDecodeURIComponent(reflectedValue);
+    sdk.hooks.log(`[Reflector++] Generating payloads for reflected value: ${once}`);
+    const decoded = safeDecodeURIComponent(once);
+    // A server can echo the value still encoded: those copies have contexts of their own.
+    const encoded = [once, reflectedValue].filter(
+      (form) => form !== decoded && this.body.includes(form),
+    );
+    const forms = new Set([decoded, ...encoded]);
     const payloadSet = new Set<string>();
     const contextSet = new Set<string>();
+    for (const form of forms) {
+      this.collectContexts(sdk, form, payloadSet, contextSet);
+    }
+    for (const form of forms) {
+      this.applyHtmlFallbackIfNeeded(form, payloadSet, contextSet);
+    }
+    payloadSet.add("");
+    sdk.hooks.log(`[Reflector++] Generated payloads: ${Array.from(payloadSet).join(", ")}`);
+    sdk.hooks.log(`[Reflector++] Detected contexts: ${Array.from(contextSet).join(", ")}`);
+    return { payload: Array.from(payloadSet), context: Array.from(contextSet) };
+  }
+
+  // -------- Helper decomposition for generate() --------
+  private collectContexts(
+    sdk: HookSdk,
+    reflectedValue: string,
+    payloadSet: Set<string>,
+    contextSet: Set<string>,
+  ): void {
     for (const node of this.nodes()) {
       // Order matters; each helper returns true if it handled the node fully.
       if (this.handleElementStructural(node, reflectedValue, payloadSet, contextSet, sdk)) {
@@ -2890,14 +2914,8 @@ class ResponseBodyPayloadGenerator {
       this.handleAttributes(node, reflectedValue, payloadSet, contextSet);
     }
     this.handleNamePositions(reflectedValue, payloadSet, contextSet);
-    this.applyHtmlFallbackIfNeeded(reflectedValue, payloadSet, contextSet);
-    payloadSet.add("");
-    sdk.hooks.log(`[Reflector++] Generated payloads: ${Array.from(payloadSet).join(", ")}`);
-    sdk.hooks.log(`[Reflector++] Detected contexts: ${Array.from(contextSet).join(", ")}`);
-    return { payload: Array.from(payloadSet), context: Array.from(contextSet) };
   }
 
-  // -------- Helper decomposition for generate() --------
   private urlAttrs = new Set([
     "href",
     "src",
