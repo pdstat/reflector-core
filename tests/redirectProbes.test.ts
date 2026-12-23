@@ -296,6 +296,94 @@ describe("a redirect that copies the path and adds a trailing /", () => {
   });
 });
 
+describe("a path redirect", () => {
+  type Redirector = (path: string) => string | undefined;
+
+  function pathResponse(redirector: Redirector, path: string) {
+    const target = redirector(path);
+    return response(target === undefined ? {} : { Location: target });
+  }
+  async function scanPath(path: string, redirector: Redirector, capabilities = {}) {
+    const sdk = fakeScanSdk((spec) =>
+      Promise.resolve(fakeExchange(pathResponse(redirector, spec.getPath()))),
+    );
+    sdk.capabilities = {
+      ...CAIDO_CAPABILITIES,
+      sendsDoubleSlashPathOverHttp: true,
+      ...capabilities,
+    };
+    const found = await checkHeaderReflections(
+      request("", path, false),
+      pathResponse(redirector, path),
+      sdk,
+    );
+    return found.filter((finding) => finding.source === "Path");
+  }
+  function addsSlash(path: string) {
+    return path.endsWith("/") ? undefined : `${path}/`;
+  }
+  // Decodes the path, strips what `leading` matches from its start and adds a "/".
+  function stripping(leading: RegExp): Redirector {
+    return (path) =>
+      path.startsWith("//") || path.endsWith("/")
+        ? undefined
+        : `/${decodeURIComponent(path).replace(leading, "")}/`;
+  }
+
+  test.each(["en", "app", "12"])(
+    "tests the segment %s where the redirect holds it",
+    async (seg) => {
+      const found = await scanPath(`/${seg}/landing-page`, addsSlash);
+      expect(found.find((finding) => finding.name === `path:0:${seg}`)).toMatchObject({
+        severity: "high",
+        redirectTest: "/evil%2ecom",
+      });
+    },
+  );
+
+  test("does not test a short segment the redirect only holds inside another", async () => {
+    const found = await scanPath("/en/landing-page", () => "/content/enter");
+    expect(found).toEqual([]);
+  });
+
+  test("a server that strips / and backslash from the start stays on the site: low", async () => {
+    const [finding] = await scanPath("/terms", stripping(/^[/\\]+/));
+    expect(finding).toMatchObject({ redirectPosition: "path", severity: "low" });
+    expect(finding?.redirectTest).toBeUndefined();
+  });
+
+  test("a server that strips only / leaves the site from a backslash: high", async () => {
+    const [finding] = await scanPath("/terms", stripping(/^\/+/));
+    expect(finding).toMatchObject({ severity: "high", redirectTest: "%5Cevil%2ecom" });
+  });
+
+  test("where // cannot be sent, the claim stays", async () => {
+    const cannotSend = { sendsDoubleSlashPathOverHttp: false };
+    const [finding] = await scanPath("/terms", stripping(/^[/\\]+/), cannotSend);
+    expect(finding).toMatchObject({ redirectPosition: "path-root", severity: "high" });
+  });
+
+  test("a server that tidies // into / copies nothing: no finding", async () => {
+    const found = await scanPath("/sitemap.xml", (path) => {
+      if (path.includes("//")) {
+        return path.replace(/\/{2,}/g, "/");
+      }
+      return path === "/sitemap.xml" ? "https://shop.example/wp-sitemap.xml" : undefined;
+    });
+    expect(found).toEqual([]);
+  });
+});
+
+test("a query value whose leading slashes are stripped sets only the path: low", async () => {
+  const finding = await scan("cart", (value) => ({ Location: `/${value.replace(/^[/\\]+/, "")}` }));
+  expect(finding).toMatchObject({ redirectPosition: "path", severity: "low" });
+});
+
+test("a query value that keeps its leading slash leaves the site: high", async () => {
+  const finding = await scan("cart", (value) => ({ Location: `/${value}` }));
+  expect(finding).toMatchObject({ severity: "high", redirectTest: "/evil.com" });
+});
+
 describe("a redirect confirmed below high", () => {
   // Relative paths go through as they are; an absolute URL only on the site's own origin.
   function allowed(value: string) {
@@ -386,11 +474,12 @@ describe("redirectShapes", () => {
     expect(redirectShapes(param("URL"), "/", "C", SITE)).not.toEqual([]);
   });
 
-  test("a path segment gets one raw // probe with no dot, when the transport can send it", () => {
-    const probe = [{ value: "/C", end: "C", test: "/evil%2ecom", raw: true }];
+  test("a path segment gets raw probes with no dot: // if it can be sent, and a backslash", () => {
+    const backslash = { value: "%5CC", end: "C", test: "%5Cevil%2ecom", raw: true };
+    const probe = [{ value: "/C", end: "C", test: "/evil%2ecom", raw: true }, backslash];
     expect(redirectShapes(param("Path"), "about", "C", SITE)).toEqual(probe);
     expect(redirectShapes(param("Path"), "about", "C", { ...SITE, https: false })).toEqual(probe);
     const blocked = { ...SITE, canSendDoubleSlashPath: false };
-    expect(redirectShapes(param("Path"), "about", "C", blocked)).toEqual([]);
+    expect(redirectShapes(param("Path"), "about", "C", blocked)).toEqual([backslash]);
   });
 });
