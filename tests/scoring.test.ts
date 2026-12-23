@@ -1000,14 +1000,14 @@ describe("classifySeverity", () => {
     ).toBe("high");
   });
 
-  test("confirmed htmlBaseInjection without < is medium", () => {
+  test("confirmed htmlBaseInjection without < is low: no <base> can be written", () => {
     expect(
       classifySeverity({
         confirmed: true,
         allowedChars: [">"],
         context: "htmlBaseInjection",
       }),
-    ).toBe("medium");
+    ).toBe("low");
   });
 
   // Feature 6: DOM clobbering
