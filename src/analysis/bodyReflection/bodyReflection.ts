@@ -663,7 +663,8 @@ async function confirmedFinding(
 ): Promise<ReflectedParameter | undefined> {
   const { scan, baseline } = outcome;
   const { allowedChars, resolvedCtx } = graded;
-  const otherContexts = otherContextsOf(outcome.analysis.contextInfo, resolvedCtx);
+  const contexts = outcome.run.probes.contexts ?? outcome.analysis.contextInfo.context;
+  const otherContexts = otherContextsOf(contexts, resolvedCtx);
   const markerCount = await markerCountOf(outcome);
   const reflectionCount =
     markerCount !== undefined && markerCount !== baseline.matches.length ? markerCount : undefined;
@@ -765,7 +766,10 @@ async function callbackFinding(outcome: ProbeOutcome): Promise<ReflectedParamete
   return jsonpFinding(outcome.param, baseline.matches, callback.dot);
 }
 
-function unconfirmedFinding(outcome: ProbeOutcome, graded: Graded): ReflectedParameter | undefined {
+async function unconfirmedFinding(
+  outcome: ProbeOutcome,
+  graded: Graded,
+): Promise<ReflectedParameter | undefined> {
   const { scan, baseline, run } = outcome;
   noteUnconfirmed(scan, outcome.param, outcome.analysis.reflectedIn, run.probes.batchFailed);
   if (!scan.logUnconfirmed || !run.probes.reflected) {
@@ -774,11 +778,14 @@ function unconfirmedFinding(outcome: ProbeOutcome, graded: Graded): ReflectedPar
   scan.sdk.hooks.log(
     `[Reflector++] Logging unconfirmed reflection for "${outcome.param.key}" (probe markers reflected, no dangerous chars confirmed)`,
   );
-  const markerCount = firstBatchCountOf(outcome)?.matches.length ?? 0;
+  const markerCount = await markerCountOf(outcome);
+  if (isAborted(scan.sdk.scan)) {
+    return undefined;
+  }
   return {
     name: outcome.param.key,
     matches: baseline.matches,
-    ...(markerCount > 0 && markerCount !== baseline.matches.length
+    ...(markerCount !== undefined && markerCount !== baseline.matches.length
       ? { reflectionCount: markerCount }
       : {}),
     context: graded.resolvedCtx,
@@ -819,7 +826,8 @@ async function probeOrRetry(
   baselineCount: number,
 ): Promise<{ probes: ProbeResult; param: RequestParameter; after?: string }> {
   const { sdk, request } = scan;
-  const probes = await runProbes(sdk, request, param, contextInfo, bestContext);
+  const probed = { ...contextInfo, baselineCount };
+  const probes = await runProbes(sdk, request, param, probed, bestContext);
   const shouldRetry =
     roundWantsRetry(scan, probes, baselineCount) &&
     !UNPREFIXABLE.has(param.source) &&
@@ -834,7 +842,7 @@ async function probeOrRetry(
   );
   const after = valueText(param);
   const prefixed = { ...param, valuePrefix: after };
-  const again = await runProbes(sdk, request, prefixed, contextInfo, bestContext);
+  const again = await runProbes(sdk, request, prefixed, probed, bestContext);
   return rankOf(scan, again) < rankOf(scan, probes)
     ? { probes: again, param: prefixed, after }
     : { probes, param };
@@ -1044,12 +1052,12 @@ function lacksBreakout(
 }
 
 function otherContextsOf(
-  contextInfo: ContextInfo,
+  contexts: string[],
   resolvedCtx: string,
 ): Record<string, number> | undefined {
   const otherContexts: Record<string, number> = {};
   const primaryCanonical = toCanonical(resolvedCtx);
-  for (const ctx of contextInfo.context) {
+  for (const ctx of contexts) {
     const canonical = toCanonical(ctx);
     if (canonical && canonical !== primaryCanonical) {
       otherContexts[canonical] = (otherContexts[canonical] ?? 0) + 1;

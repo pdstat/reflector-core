@@ -185,18 +185,6 @@ class JsResponseBodyPayloadGenerator {
     return Array.from(resultContexts).map((ctx) => ({ char: payload, context: ctx }));
   }
 
-  /** The contexts `marker` stands in; "js" in a comment or regex literal, which code follows. */
-  public contextsAround(marker: string): Set<string> {
-    const contexts = new Set<string>();
-    let idx = this.body.indexOf(marker);
-    while (idx !== -1) {
-      const [context = "js"] = this.contextAt(idx);
-      contexts.add(context);
-      idx = this.body.indexOf(marker, idx + 1);
-    }
-    return contexts;
-  }
-
   // The payload char at `payloadAt` sits in a comment or regex literal and the suffix at
   // `suffixAt` is back in code: the char ended it.
   private endsInertAt(payloadAt: number, suffixAt: number): boolean {
