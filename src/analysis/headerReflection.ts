@@ -15,6 +15,7 @@ import { ResponseHeaderPayloadGenerator } from "#payload/responseHeaderPayloadGe
 import {
   classifyRedirectSeverity,
   detectRedirectPosition,
+  redirectPathOf,
   type PageScheme,
 } from "#analysis/redirectAnalysis";
 import { type RedirectShape, type RedirectSite, redirectShapes } from "#analysis/redirectShapes";
@@ -531,6 +532,16 @@ function needleIn(value: string, needles: string[]): string {
   return needles.find((needle) => lower.includes(needle.toLowerCase())) ?? needles[0] ?? "";
 }
 
+// Whether the redirect only sends a path with "//" to the same path with "/": the server
+// tidies every such path, and copies nothing of a path without one.
+function isSlashCleanUp(path: string, name: string, headers: HeaderProbe["probeHeaders"]) {
+  const tidied = path.replace(/\/{2,}/g, "/");
+  return (
+    tidied !== path &&
+    [headers[name]].flat().some((value) => redirectPathOf(value ?? "", name) === tidied)
+  );
+}
+
 // One probe of a redirect with a shaped target (analysis/redirectShapes.ts) in place of the
 // value. It carries no test chars: the position of its canary is what it measures.
 async function sendRedirectShape(
@@ -550,7 +561,8 @@ async function sendRedirectShape(
   try {
     const { response } = await sdk.requests.send(spec);
     const headers = response.getHeaders();
-    const confirmed = headersCarrying(headers, redirects, canary);
+    const carrying = headersCarrying(headers, redirects, canary);
+    const confirmed = carrying.filter((name) => !isSlashCleanUp(spec.getPath(), name, headers));
     const probeServed = servedOf(response);
     return {
       confirmed,
