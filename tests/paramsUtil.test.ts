@@ -286,6 +286,14 @@ describe("enumerateRequestParameters", () => {
     expect(vals).toEqual(["users", "profile-data"]);
   });
 
+  test("a segment that is not valid percent-encoding is kept as it is, with the others", () => {
+    const spec = uniqueSpec({}, "/v1/%USERID%/profile%20name");
+    const vals = enumerateRequestParameters(spec, makeSdk(), 200, false)
+      .filter((param) => param.source === "Path")
+      .map((param) => param.value);
+    expect(vals).toEqual(["%USERID%", "profile name"]);
+  });
+
   test("app-meaningful segments are probed; structural ones stay skipped", () => {
     const sdk = makeSdk();
     const spec = uniqueSpec({}, "/static/search/admin/react");

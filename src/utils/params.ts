@@ -6,6 +6,7 @@ import { optionsOf, stateOf, type ExtensionSettingsSdk } from "#core/extensionSe
 import type { OptionsSdk } from "#core/options";
 import { CODEC_IDS, type Codec, type CodecSdk } from "#core/codec";
 import type { ParamSource, RequestParameter } from "#core/types";
+import { safeDecodeURIComponent } from "#utils/decode";
 import { buildEndpoint } from "#utils/http";
 import type { StateSdk } from "#core/state";
 import type { TrackedParam } from "#stores/trackedParam";
@@ -424,7 +425,7 @@ export function pathParams(spec: ProbeSpec): FoundParam[] {
   const segments = spec.getPath().split("/").filter(Boolean);
   const found: FoundParam[] = [];
   for (const [index, segment] of segments.entries()) {
-    const seg = decodeURIComponent(segment);
+    const seg = safeDecodeURIComponent(segment);
     if (!isSegmentSkipped(seg)) {
       found.push({ key: `path:${String(index)}:${seg}`, value: seg, source: "Path" });
     }
