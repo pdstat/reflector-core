@@ -10,6 +10,7 @@
   "handler-comment": 2,
   "html-comment": 1,
   "js-chance-quote": 18,
+  "js-comment-by-chance": 2,
   "js-dquote-escaped": 7,
   "js-response-sourcemap-comment": 2,
   "js-response-encoded-value-in-string": 2,

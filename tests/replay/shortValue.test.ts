@@ -66,13 +66,9 @@ describe("a short value", () => {
   });
 
   test.each([
-    [
-      "after",
-      "**Probe response:**",
-      (term: string, sort: string) => `<i>${sort}</i><p>${term}</p>`,
-    ],
-    ["before", "**Snippets:**", (term: string, sort: string) => `<p>${term}</p><i>${sort}</i>`],
-  ])("a longer value %s it is quoted where it stands", async (where, section, page) => {
+    ["after", (term: string, sort: string) => `<i>${sort}</i><p>${term}</p>`],
+    ["before", (term: string, sort: string) => `<p>${term}</p><i>${sort}</i>`],
+  ])("a longer value %s it is quoted where it stands", async (where, page) => {
     const host = `short-${where}.example`;
     const reported = page("refval123", "1");
     const { request, response } = replayExchange({
@@ -91,7 +87,7 @@ describe("a short value", () => {
     });
     const found = await checkBodyReflections({ request, response }, sdk);
     const report = generateReport(required(found.find((param) => param.name === "q")), reported);
-    expect(report).toContain(section);
+    expect(report).toContain("**Snippets:**");
     expect(report).toContain("<p>refval123</p>");
   });
 });

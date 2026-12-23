@@ -49,7 +49,12 @@ const inputs: fc.Arbitrary<SeverityInputs> = fc.record(
     header: fc.boolean(),
     headerNames: fc.subarray(HEADERS),
     redirectPosition: fc.constantFrom("full-url", "scheme", "host", "path", "query", "unknown"),
-    corsExposure: fc.constantFrom("credentialed", "credentials-unseen", "private-network"),
+    corsExposure: fc.constantFrom(
+      "credentialed",
+      "credentials-same-site",
+      "credentials-unseen",
+      "private-network",
+    ),
     isJsResponse: fc.boolean(),
   },
   { requiredKeys: ["confirmed", "context", "allowedChars"] },

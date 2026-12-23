@@ -249,6 +249,17 @@ describe("JSONP callbacks in the body scan", () => {
     expect(finding?.aggressive).toBeUndefined();
   });
 
+  test("a $ alone gets through a name filter: still a callback, not code", async () => {
+    const [finding] = (await runFixture(fixture("dollar", (value) => value.replace(/[^\w$]/g, ""))))
+      .body;
+    expect(finding).toMatchObject({ context: "JSONP Callback", severity: "low" });
+  });
+
+  test("with ( and ; through it is code after all", async () => {
+    const [finding] = (await runFixture(fixture("code", (value) => value))).body;
+    expect(finding?.context).toBe("Script");
+  });
+
   test("in a JSON response too", async () => {
     const [finding] = (await runFixture(fixture("json", identifier, undefined, "application/json")))
       .body;

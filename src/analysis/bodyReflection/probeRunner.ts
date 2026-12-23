@@ -1610,11 +1610,7 @@ async function landedContext(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
-  state: ProbeState,
 ): Promise<{ label: string; context: string[] } | undefined> {
-  if (!landedOnlyElsewhere(state)) {
-    return undefined;
-  }
   const marker = randomValue(sdk.hooks, COUNT_MARKER_LEN);
   const spec = request.toSpec();
   mutateParamValue(spec, param, marker, sdk);
@@ -1665,16 +1661,36 @@ function freshState(bestContext: string): ProbeState {
   };
 }
 
+// Whether a script response holds the marker only in contexts the label does not name: the
+// baseline value also stood elsewhere by chance. A char that ends a comment puts the rest of
+// its batch in code, so some markers can still come back in the context named.
+function isMisnamedInScript(label: string, marker: string | undefined, probe?: Exchange) {
+  if (!marker || !probe) {
+    return false;
+  }
+  const detector = detectorFor(probe);
+  if (!(detector instanceof JsResponseBodyPayloadGenerator)) {
+    return false;
+  }
+  const around = detector.contextsAround(marker);
+  return around.size > 0 && !around.has(toCanonical(label) ?? label);
+}
+
 // When the markers came back only outside the context chosen from the baseline, reads the
 // batches again from a fresh state in the context they did come back in. The contextInfo
 // to probe on with: the one given, or with that context's contexts.
 async function relocate(
   target: ProbeTarget,
   contextInfo: ProbeContextInfo,
-  probed: { state: ProbeState; batches: SentBatch[] },
+  probed: { state: ProbeState; batches: SentBatch[]; firstProbe: Exchange | undefined },
 ): Promise<ProbeContextInfo> {
-  const { state, batches } = probed;
-  const landed = await landedContext(target.sdk, target.request, target.param, state);
+  const { state, batches, firstProbe } = probed;
+  const isMisnamed =
+    state.confirmed && isMisnamedInScript(state.bestContext, firstMarkerOf(batches), firstProbe);
+  const landed =
+    isMisnamed || landedOnlyElsewhere(state)
+      ? await landedContext(target.sdk, target.request, target.param)
+      : undefined;
   if (!landed) {
     return contextInfo;
   }
@@ -2258,7 +2274,11 @@ export async function runProbes(
   const orderedPayload = orderPayloadBreakoutFirst(contextInfo.payload);
   const batches = buildBatches(sdk, request, param, orderedPayload);
   const readout = await readBatches(target, contextInfo, state, batches);
-  contextInfo = await relocate(target, contextInfo, { state, batches });
+  contextInfo = await relocate(target, contextInfo, {
+    state,
+    batches,
+    firstProbe: readout.firstProbe,
+  });
   const run = { ...target, contextInfo, state };
   const { successfulChars, liveElsewhere } = state;
   if (readout.blocked.length) {

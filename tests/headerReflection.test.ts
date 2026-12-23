@@ -24,6 +24,7 @@ interface RequestOpts {
   contentType: string;
   host: string;
   authorization: string;
+  fetchSite: string;
 }
 
 function requestHeaders(opts: Partial<RequestOpts>, hasBody: boolean): FakeHeaders {
@@ -33,6 +34,7 @@ function requestHeaders(opts: Partial<RequestOpts>, hasBody: boolean): FakeHeade
     ["Cookie", opts.cookies],
     ["Content-Type", contentType],
     ["Authorization", opts.authorization],
+    ["Sec-Fetch-Site", opts.fetchSite],
   ];
   const headers: FakeHeaders = {};
   for (const [name, value] of named) {
@@ -100,6 +102,12 @@ function respondingTo(respond: (query: string) => FakeHeaders, code = 200, body?
   });
 }
 
+const ANONYMOUS_BODY = '{"user":null}';
+
+function isAnonymous(spec: ProbeSpec): boolean {
+  return !["Cookie", "Authorization"].some((name) => spec.getHeader(name)?.[0]);
+}
+
 function makeResponse(headers: FakeHeaders) {
   return fakeResponse({ headers });
 }
@@ -153,7 +161,8 @@ describe("checkHeaderReflections", () => {
     const base = makeSdk({ reflectQuery: ["Access-Control-Allow-Origin"] });
     const sdk = fakeScanSdk(async (spec) => {
       const { response: res } = await base.requests.send(spec);
-      return fakeExchange({ ...res, getBody: () => fakeBody('{"user":"v"}') });
+      const body = isAnonymous(spec) ? ANONYMOUS_BODY : '{"user":"v"}';
+      return fakeExchange({ ...res, getBody: () => fakeBody(body) });
     });
     const out = await checkHeaderReflections(req, response, sdk);
     expect(out.map((finding) => [finding.headers, finding.severity])).toEqual([
@@ -174,13 +183,19 @@ describe("checkHeaderReflections", () => {
       },
       body: '{"user":"v"}',
     });
-    const sdk = respondingTo(
-      (query) => ({
-        "Access-Control-Allow-Origin": decodeURIComponent(query).slice(2),
-        "Access-Control-Allow-Credentials": "true",
-      }),
-      code,
-      body,
+    const sdk = fakeScanSdk((spec) =>
+      Promise.resolve(
+        fakeExchange(
+          fakeResponse({
+            code,
+            headers: {
+              "Access-Control-Allow-Origin": decodeURIComponent(spec.getQuery()).slice(2),
+              "Access-Control-Allow-Credentials": "true",
+            },
+            body: isAnonymous(spec) ? ANONYMOUS_BODY : body,
+          }),
+        ),
+      ),
     );
     const out = await checkHeaderReflections(req, response, sdk);
     expect(out.map((finding) => finding.severity)).toEqual([severity]);
@@ -219,13 +234,17 @@ describe("checkHeaderReflections", () => {
     host?: string;
     cookies?: string;
     authorization?: string;
+    fetchSite?: string;
     credentials: boolean;
+    // What a request without credentials gets.
+    anonymousBody?: string;
   }) {
     const request = makeRequest({
       query: "o=https://val.example",
       ...(opts.cookies ? { cookies: opts.cookies } : {}),
       ...(opts.authorization ? { authorization: opts.authorization } : {}),
       ...(opts.host ? { host: opts.host } : {}),
+      ...(opts.fetchSite ? { fetchSite: opts.fetchSite } : {}),
     });
     const headers: Record<string, string> = {
       "Access-Control-Allow-Origin": "https://val.example",
@@ -238,14 +257,19 @@ describe("checkHeaderReflections", () => {
       headers: { ...headers, "Content-Type": "application/json" },
       body,
     });
-    const sdk = respondingTo(
-      (query) => ({
-        ...headers,
-        "Access-Control-Allow-Origin": decodeURIComponent(query).slice(2),
-      }),
-      200,
-      body,
-    );
+    const sdk = fakeScanSdk((spec) => {
+      return Promise.resolve(
+        fakeExchange(
+          fakeResponse({
+            headers: {
+              ...headers,
+              "Access-Control-Allow-Origin": decodeURIComponent(spec.getQuery()).slice(2),
+            },
+            body: isAnonymous(spec) ? (opts.anonymousBody ?? ANONYMOUS_BODY) : body,
+          }),
+        ),
+      );
+    });
     const out = await checkHeaderReflections(request, response, sdk);
     return out.map((finding) => [finding.severity, finding.corsExposure]);
   }
@@ -269,6 +293,27 @@ describe("checkHeaderReflections", () => {
     ["a cookie", { cookies: "sid=1" }, ["critical", "credentialed"]],
   ])("credentials allowed, %s sent", async (_why, sent, expected) => {
     expect(await corsCase({ credentials: true, ...sent })).toEqual([expected]);
+  });
+
+  test("the same response without the cookie holds nothing of the victim's: low", async () => {
+    expect(
+      await corsCase({ credentials: true, cookies: "sid=1", anonymousBody: '{"user":"v"}' }),
+    ).toEqual([["low", undefined]]);
+  });
+
+  test.each(["same-site", "same-origin"])(
+    "cookies on a %s request do not prove an attacker's would carry them: medium",
+    async (fetchSite) => {
+      expect(await corsCase({ credentials: true, cookies: "sid=1", fetchSite })).toEqual([
+        ["medium", "credentials-same-site"],
+      ]);
+    },
+  );
+
+  test("cookies on a cross-site request do: critical", async () => {
+    expect(
+      await corsCase({ credentials: true, cookies: "sid=1", fetchSite: "cross-site" }),
+    ).toEqual([["critical", "credentialed"]]);
   });
 
   test("a private-network host is medium even without credentials", async () => {
@@ -441,6 +486,23 @@ describe("checkHeaderReflections", () => {
     const out = await checkHeaderReflections(req, response, sdk);
     expect(out.length).toBe(1);
     expectHeaderFinding(out[0], "p", ["X-Ref-Case"]);
+  });
+
+  test("chars that get through only in another header are not credited to this one", async () => {
+    const req = makeRequest({ query: "d=identicon" });
+    // Unknown values redirect, with some chars raw in a Location the page itself never had.
+    const sdk = respondingTo((query) => ({
+      Link: `<https://a.example/x?${query}>; rel="canonical"`,
+      Location: `https://i.example/${decodeURIComponent(query).replace(/[<>"]/g, "")}`,
+    }));
+    const response = makeResponse({
+      Link: '<https://a.example/x?d=identicon>; rel="canonical"',
+    });
+    const out = await checkHeaderReflections(req, response, sdk);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.headers).toEqual(["Link"]);
+    expect(out[0]?.severity).toBe("low");
+    expect(out[0]?.aggressive ?? []).not.toEqual(expect.arrayContaining([","]));
   });
 
   test("trailing-query redirect reflection stays low even when breakout chars survive (canary position)", async () => {

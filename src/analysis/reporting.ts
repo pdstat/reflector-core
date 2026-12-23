@@ -1727,6 +1727,12 @@ function corsNote(param: AnalyzedReflectedParameter): string {
       `this response as the victim.\n`
     );
   }
+  if (param.corsExposure === "credentials-same-site") {
+    return (
+      `> The browser sent credentials, but from the same site: cookies that are SameSite=Lax ` +
+      `or Strict stay off an attacker's request. Check that the session cookie is SameSite=None.\n`
+    );
+  }
   if (param.corsExposure === "credentials-unseen") {
     return (
       `> The server allows credentials but this request sent none: the page may omit them ` +
