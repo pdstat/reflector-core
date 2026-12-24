@@ -61,6 +61,7 @@
   {"name": "text after an unclosed attribute quote", "type": "html", "body": "<p class=\"a>{{M}}</p><p>z</p>"},
   {"name": "script inside template", "type": "html", "body": "<template><script>var t = \"{{M}}\";</script></template>"},
   {"name": "script text/plain type", "type": "html", "body": "<script type=\"text/plain\">{{M}}</script>"},
+  {"name": "script json inside template", "type": "html", "body": "<template><script type=\"application/json\">{\"q\": \"{{M}}\"}</script></template>"},
   {"name": "script templating type", "type": "html", "body": "<script type=\"text/x-handlebars-template\"><p>Hi {{M}}</p></script>"},
   {"name": "script template expression string", "type": "html", "body": "<script>var a = `${ \"{{M}}\" }`;</script>"},
   {"name": "script code after an unclosed string line", "type": "html", "body": "<script>var a = 'x\nvar b = {{M}};</script>"},

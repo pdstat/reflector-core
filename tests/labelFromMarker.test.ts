@@ -79,6 +79,27 @@ describe("a value the page also holds by chance", () => {
   });
 });
 
+describe("JSON in a script inside a <template>", () => {
+  function render(text: string): HttpResponse {
+    const json = `<script type="application/json">{"q":"${text}"}</script>`;
+    return fakePage(`<x-app><template shadowrootmode="open">${json}</template></x-app>`);
+  }
+
+  test("is labelled by the script, not the template", async () => {
+    const { found } = await scanned("q=rfxval142", (query) =>
+      render(JSON.stringify(valueOf(query, "q")).slice(1, -1).replace(/</g, "\\u003c")),
+    );
+    expect(found).toMatchObject({ context: "JSON Script Block (string)", severity: "info" });
+  });
+
+  test("is critical when </script> gets through: a shadow root's markup runs", async () => {
+    const { found } = await scanned("q=rfxval142", (query) =>
+      render(JSON.stringify(valueOf(query, "q")).slice(1, -1)),
+    );
+    expect(found).toMatchObject({ context: "JSON Script Block (string)", severity: "critical" });
+  });
+});
+
 describe("a value echoed still percent-encoded", () => {
   test("in a script string that feeds location: labelled as when sent plain", async () => {
     function render(query: string): HttpResponse {

@@ -637,7 +637,6 @@
       "body": "<template><script>var t = \"FUZZ_pAr1tY7q\";</script></template>",
       "index": 27,
       "labels": [
-        "templateHtml",
         "jsInDQuote",
         "jsInQuote"
       ],
@@ -652,6 +651,16 @@
         "scriptDataBlock"
       ],
       "expected": "scriptDataBlock"
+    },
+    {
+      "name": "script json inside template",
+      "type": "html",
+      "body": "<template><script type=\"application/json\">{\"q\": \"FUZZ_pAr1tY7q\"}</script></template>",
+      "index": 49,
+      "labels": [
+        "jsonInQuote"
+      ],
+      "expected": "jsonString"
     },
     {
       "name": "script templating type",
