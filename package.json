@@ -2,7 +2,7 @@
   "name": "@pdstat/reflector-core",
   "description": "Detects HTTP parameter reflections: context, encoding and exploitability, with active probing through a host-supplied transport.",
   "license": "MIT",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "repository": {
     "type": "git",
