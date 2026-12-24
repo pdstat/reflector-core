@@ -50,6 +50,7 @@ import {
   type LiteralSource,
 } from "#analysis/jsSink";
 import { cstiFinding, cstiSeverity } from "#analysis/csti";
+import { EVENT_STREAM, xmlLabel } from "#analysis/xmlSse";
 import { isRefererParam, refererDrops } from "#analysis/delivery";
 import {
   alternateInjection,
@@ -1620,7 +1621,7 @@ async function landedContext(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
-): Promise<{ label: string; context: string[] } | undefined> {
+): Promise<Landing | undefined> {
   const marker = randomValue(sdk.hooks, COUNT_MARKER_LEN);
   const spec = request.toSpec();
   mutateParamValue(spec, param, marker, sdk);
@@ -1637,20 +1638,31 @@ async function landedContext(
   return landedAt(sdk, probe, marker);
 }
 
+// Where a marker came back: the label, and the contexts the generator finds there.
+interface Landing {
+  label: string;
+  context: string[];
+}
+
 // The label and contexts the generator reads around `marker` in a probe response.
-function landedAt(
-  sdk: ProbeSdk,
-  probe: Exchange,
-  marker: string,
-): { label: string; context: string[] } | undefined {
+function landedAt(sdk: ProbeSdk, probe: Exchange, marker: string): Landing | undefined {
   const body = probe.response.getBody()?.toText() || "";
   const matches = findMatches(body, marker, true, sdk);
   if (matches.length === 0) {
     return undefined;
   }
   const info = detectorFor(probe).generate(sdk, marker);
-  const label = resolveBestContext(matches, body, getTags(body), info);
+  const label = labelIn(probe, info, () => resolveBestContext(matches, body, getTags(body), info));
   return { label, context: info.context };
+}
+
+// An XML document or an event stream has labels of its own; any other body is read as a page.
+function labelIn(probe: Exchange, info: { context: string[] }, pageLabel: () => string): string {
+  const contentType = probe.response.getHeader(CONTENT_TYPE_HEADER);
+  if (isXmlContentType(contentType)) {
+    return xmlLabel(info.context);
+  }
+  return isEventStream(contentType) ? EVENT_STREAM : pageLabel();
 }
 
 function landedOnlyElsewhere(state: ProbeState): boolean {
@@ -1781,6 +1793,7 @@ async function bisectBlocked(
   run.sdk.hooks.log(
     `[Reflector++] ${run.param.key}: a request was refused; splitting it to find what passes`,
   );
+  adoptLanding(run, landedAt(run.sdk, settled.probe, plain.pre));
   let pending = blocked.filter((group) => group.length > 1);
   refused.push(...blocked.filter((group) => group.length === 1).flat());
   while (pending.length) {
@@ -1804,6 +1817,19 @@ async function bisectBlocked(
     }
   }
   return { live, refused };
+}
+
+// When every request so far was refused, the label is the baseline's guess: takes the one
+// around the plain marker instead.
+function adoptLanding(run: ProbeRun, landed: Landing | undefined): void {
+  if (run.state.reflected || !landed || landed.label === run.state.bestContext) {
+    return;
+  }
+  run.sdk.hooks.log(
+    `[Reflector++] ${run.param.key} lands in ${landed.label}, not in ${run.state.bestContext}`,
+  );
+  run.state.bestContext = landed.label;
+  run.contextInfo = { ...run.contextInfo, context: landed.context, isReread: true };
 }
 
 // The chars that free a value the generator flagged as trapped: a JS string's delimiter, a
@@ -2286,6 +2312,7 @@ export async function runProbes(
   const { successfulChars, liveElsewhere } = state;
   if (readout.blocked.length) {
     await bisectBlocked(run, readout.blocked);
+    ({ contextInfo } = run);
   }
   state.bestContext = scriptStringLabel(state.bestContext, batches[0], readout.firstProbe);
   const wasCharsetEscapeLive = takeCharsetEscapes(state, orderedPayload);
