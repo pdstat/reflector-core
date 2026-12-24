@@ -152,6 +152,10 @@
           "enum": ["unkeyed", "decoded-key", "raw-key"],
           "description": "How a cache in front of an undecoded raw query reflection keys the query."
         },
+        "incomplete": {
+          "const": true,
+          "description": "The scan stopped before it finished with the param (a rate limit, a deadline): the severity, chars and context may change."
+        },
         "extra": {
           "type": "object",
           "minProperties": 1,

@@ -93,7 +93,8 @@ aborted. A check or source that throws is recorded and the scan goes on without 
 rule that throws or returns no tier, or a gadget rule that returns no gadget, is not asked again
 in that scan. A contributed check's reflection that breaks the contract is dropped alone; an
 enricher that throws, or changes the count, is recorded and its output dropped, the reflections
-kept. Abort is not an error: it still aborts the whole scan.
+kept. Abort is not an error: it still aborts the
+whole scan, whose result holds the reflections confirmed by then.
 
 **Public entry.** The package root, `@pdstat/reflector-core`, exports `createEngine`, the result
 and extension types, `DEFAULT_EXTENSIONS` and the helpers extensions use. Modules cannot be

@@ -72,6 +72,18 @@ export function isScanAborted(error: unknown): error is ScanAbortedError {
   return error instanceof ScanAbortedError;
 }
 
+/** What `work` resolves to, or `fallback` when the scan is aborted before it ends. */
+export async function unlessAborted<T>(work: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isScanAborted(error)) {
+      return fallback;
+    }
+    throw error;
+  }
+}
+
 /** What a scan's analysis code uses: the hooks, the options, the state, and probes. */
 export interface ScanSdk extends CodecSdk, InputSourceSdk, ExtensionSettingsSdk {
   hooks: EngineHooks;

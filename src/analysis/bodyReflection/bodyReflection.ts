@@ -8,7 +8,7 @@ import {
   type RequestParameter,
   type UrlSink,
 } from "#core/types";
-import { type ScanSdk, whenAborted, isAborted } from "#core/scan";
+import { type ScanSdk, unlessAborted, whenAborted, isAborted } from "#core/scan";
 import { findBaselineMatches, randomValue, type BaselineMatch } from "#utils/text";
 import { isRefererParam } from "#analysis/delivery";
 import {
@@ -299,7 +299,9 @@ export async function checkBodyParams(
     extra: [],
   };
   // Params probe concurrently; the probe limiter caps how many requests are in flight.
-  const results = await Promise.all(params.map((param) => checkParameter(scan, param)));
+  const results = await Promise.all(
+    params.map((param) => unlessAborted(() => checkParameter(scan, param), undefined)),
+  );
   const found = results.filter((result): result is ReflectedParameter => result !== undefined);
   return [...found.map((reflected) => withMetaBody(reflected, reflectedOut)), ...scan.extra];
 }
@@ -561,7 +563,8 @@ async function pathCountProbe(
     );
     return { result, isFalse: true };
   }
-  return { result, isFalse: false };
+  // Aborted before it was counted: nothing says the copies are not the page's own words.
+  return { result, isFalse: !result && isAborted(sdk.scan) };
 }
 
 function gradeOutcome(outcome: ProbeOutcome): Graded {
@@ -652,7 +655,9 @@ async function reportedFinding(
 ): Promise<ReflectedParameter | undefined> {
   if (graded.grade.isConfirmed) {
     const isNameOnly = graded.allowedChars.every((char) => CALLBACK_NAME_CHARS.has(char));
-    const callback = isNameOnly ? await callbackFinding(outcome) : undefined;
+    const callback = isNameOnly
+      ? await unlessAborted(() => callbackFinding(outcome), undefined)
+      : undefined;
     return callback ?? confirmedFinding(outcome, graded);
   }
   return (
@@ -673,13 +678,11 @@ async function confirmedFinding(
   const markerCount = await markerCountOf(outcome);
   const reflectionCount =
     markerCount !== undefined && markerCount !== baseline.matches.length ? markerCount : undefined;
-  // An aborted scan creates no finding, so it must not dedupe the param either.
-  if (isAborted(scan.sdk.scan)) {
-    return undefined;
+  // Reflection confirmed here: dedupe this param by name from now on, so later values are not
+  // re-probed now that a finding exists for it. An aborted scan has not finished with it.
+  if (!isAborted(scan.sdk.scan)) {
+    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
   }
-  // Reflection confirmed here: dedupe this param by name from now on, so
-  // later values are not re-probed now that a finding exists for it.
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
   return {
     name: outcome.param.key,
     matches: baseline.matches,

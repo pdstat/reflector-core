@@ -92,7 +92,7 @@ function soundResult(run: ChecksRun, check: Check, result: CheckResult): CheckRe
   return { ...result, reflections };
 }
 
-// undefined when the check does not apply or failed; an abort still aborts the scan.
+// undefined when the check does not apply, failed, or was aborted before it had a result.
 async function runCheck(run: ChecksRun, check: Check): Promise<CheckResult | undefined> {
   const needs = await neededResults(run, check);
   try {
@@ -103,10 +103,9 @@ async function runCheck(run: ChecksRun, check: Check): Promise<CheckResult | und
     const result = await check.run(ctx);
     return isContributedName(check.id) ? soundResult(run, check, result) : result;
   } catch (error) {
-    if (isScanAborted(error)) {
-      throw error;
+    if (!isScanAborted(error)) {
+      recordExtensionError(run.sdk, check.id, "run", error);
     }
-    recordExtensionError(run.sdk, check.id, "run", error);
     return undefined;
   }
 }

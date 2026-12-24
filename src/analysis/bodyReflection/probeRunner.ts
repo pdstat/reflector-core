@@ -65,7 +65,7 @@ import { CHARSET_ESCAPES } from "#analysis/charsetMeta";
 import { getTags } from "#analysis/bodyReflection/context";
 import { resolveBestContext } from "#analysis/bodyReflection/contextResolution";
 import { Pacer } from "#utils/pacer";
-import { isScanAborted, type ScanSdk } from "#core/scan";
+import { isScanAborted, type ScanSdk, unlessAborted } from "#core/scan";
 
 const LESS_THAN = "<";
 const GREATER_THAN = ">";
@@ -84,6 +84,7 @@ const NESTED_STRING_TRAP = "NestedString";
 const LINE_COMMENT_TRAP = "LineComment";
 const SRCDOC_NESTED_ATTR_FLAG = "srcdocNestedAttr:";
 const ESCAPED_OUTCOME = "escaped";
+const SEALED_OUTCOME = "sealed";
 const JSON_IN_QUOTE = "jsonInQuote";
 const STYLE_ATTR_IN_QUOTE = "styleAttrInQuote";
 const ATTR_IN_DQUOTE = "attrInDQuote";
@@ -265,6 +266,7 @@ type ComboOutcome = "breakout" | "sealed" | "inconclusive";
 // "\"+quote bypasses the server's escaping (server escapes " to \" but not \, so
 // \" -> \\" = breakout). "sealed" means the markers reflected but stayed inside the
 // string; "inconclusive" (probe failed / markers absent) must not change the verdict.
+// An aborted scan sends nothing more, so there the "\" is unproven: "sealed".
 async function backslashQuoteCombo(
   sdk: ProbeSdk,
   request: HttpRequest,
@@ -288,7 +290,7 @@ async function backslashQuoteCombo(
     return comboVerdict(generator, body, pre, suf);
   } catch (error) {
     sdk.hooks.log(`[Reflector++] Combo probe error: ${String(error)}`);
-    return "inconclusive";
+    return isScanAborted(error) ? SEALED_OUTCOME : "inconclusive";
   }
 }
 
@@ -303,7 +305,7 @@ function comboVerdict(
   if (generator.isInScriptOutsideString(suf)) {
     return "breakout";
   }
-  return body.includes(pre) && body.includes(suf) ? "sealed" : "inconclusive";
+  return body.includes(pre) && body.includes(suf) ? SEALED_OUTCOME : "inconclusive";
 }
 
 type ScriptCloseForm = (typeof SCRIPT_CLOSE_FORMS)[number];
@@ -312,7 +314,8 @@ type ScriptCloseOutcome = "live" | "escaped" | "inconclusive" | ScriptCloseForm;
 // Sends "m0</script>m1</SCRIPT>m2</script >m3</script/>m4": the HTML parser ends a script on
 // each, and an escaper that matches only "</script>" misses the others. Returns 'live', the
 // first other form that got through, 'escaped', or 'inconclusive' when the probe fails or the
-// markers do not reflect at all (e.g. a WAF block), so it never downgrades a finding.
+// markers do not reflect at all (e.g. a WAF block), so it never downgrades a finding. An
+// aborted scan leaves the "<" unproven: 'escaped'.
 async function scriptCloseOutcome(
   sdk: ProbeSdk,
   request: HttpRequest,
@@ -347,7 +350,7 @@ async function scriptCloseOutcome(
     sdk.hooks.log(
       `[Reflector++] Script-close combo probe error for ${param.key}: ${String(error)}`,
     );
-    return "inconclusive";
+    return isScanAborted(error) ? ESCAPED_OUTCOME : "inconclusive";
   }
 }
 
@@ -1726,6 +1729,20 @@ async function relocate(
   return relocated;
 }
 
+// As relocate. Where the scan is aborted first, chars that came back only outside the chosen
+// context prove nothing about it.
+async function relocated(
+  target: ProbeTarget,
+  contextInfo: ProbeContextInfo,
+  probed: { state: ProbeState; batches: SentBatch[]; readout: BatchReadout },
+): Promise<ProbeContextInfo> {
+  const found = await unlessAborted(() => relocate(target, contextInfo, probed), undefined);
+  if (!found && landedOnlyElsewhere(probed.state)) {
+    probed.state.confirmed = false;
+  }
+  return found ?? contextInfo;
+}
+
 // The label of an attribute breakout the chosen context does not take (a sealed script
 // string elsewhere on the page): the quote ended an attribute value, which therefore ends
 // with the marker's prefix. The quoted-attribute detection alone accepts a marker anywhere.
@@ -2138,7 +2155,7 @@ async function checkBackslashCombo(
       variants[enclosingQuote] = [{ form, via: BACKSLASH_QUOTE_VIA, layer: "server" }];
       await checkLineBreak(target, verdict);
     }
-    if (outcome === "sealed") {
+    if (outcome === SEALED_OUTCOME) {
       successfulChars.delete("\\");
     }
     target.sdk.hooks.log(
@@ -2282,6 +2299,12 @@ function escalateVerdict(verdict: Verdict, liveElsewhere: Map<string, Set<string
   }
 }
 
+// A follow-up probe that adds to the verdict, which stands as it is when the scan is aborted
+// under it. One that could disprove a char counts the char as disproven instead.
+function followUp(step: () => Promise<void>): Promise<void> {
+  return unlessAborted(step, undefined);
+}
+
 export async function runProbes(
   sdk: ProbeSdk,
   request: HttpRequest,
@@ -2303,11 +2326,7 @@ export async function runProbes(
   const orderedPayload = orderPayloadBreakoutFirst(contextInfo.payload);
   const batches = buildBatches(sdk, request, param, orderedPayload);
   const readout = await readBatches(target, contextInfo, state, batches);
-  contextInfo = await relocate(target, contextInfo, {
-    state,
-    batches,
-    readout,
-  });
+  contextInfo = await relocated(target, contextInfo, { state, batches, readout });
   const run = { ...target, contextInfo, state };
   const { successfulChars, liveElsewhere } = state;
   if (readout.blocked.length) {
@@ -2325,25 +2344,27 @@ export async function runProbes(
     chars: successfulChars,
   };
   const { reflected: wasReflected } = state;
-  await checkBackslashCombo(target, verdict, variants);
-  await checkScriptClose(target, verdict, variants);
+  await followUp(() => checkBackslashCombo(target, verdict, variants));
+  await followUp(() => checkScriptClose(target, verdict, variants));
   const ctxArr = contextInfo.context;
   verdict.bestContext = styleUrlLabel(ctxArr, verdict.bestContext, state);
   dropSealedJsonChars(ctxArr, verdict);
   narrowJsContext(ctxArr, verdict);
   dropRefererChars(param, verdict, liveElsewhere);
   escalateVerdict(verdict, liveElsewhere);
-  await checkTagOpen(target, verdict);
+  await followUp(() => checkTagOpen(target, verdict));
   const urlHost = passiveUrlHost(param, contextInfo, readout.firstProbe, firstMarkerOf(batches));
   const scheme: Verdict & { urlHost: typeof urlHost; schemeForms?: EncodingVariant[] } = {
     ...verdict,
     urlHost,
   };
-  await applySchemeLadder(sdk, request, param, ctxArr, scheme);
-  await applyUrlControl(sdk, request, param, ctxArr, scheme);
-  await applyJsSink(sdk, request, param, ctxArr, scheme);
-  await applyCsti(sdk, request, param, ctxArr, scheme);
-  const jsTrap = await applyJsTrap(sdk, request, param, ctxArr, scheme);
+  for (const apply of [applySchemeLadder, applyUrlControl, applyJsSink, applyCsti]) {
+    await followUp(() => apply(sdk, request, param, ctxArr, scheme));
+  }
+  const jsTrap = await unlessAborted(
+    () => applyJsTrap(sdk, request, param, ctxArr, scheme),
+    undefined,
+  );
   return probeResult({
     reflected: wasReflected,
     successfulChars,

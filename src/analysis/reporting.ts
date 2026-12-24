@@ -1807,11 +1807,18 @@ function prefixNote(param: AnalyzedReflectedParameter, prefix: string): string {
   );
 }
 
+function incompleteNote(param: AnalyzedReflectedParameter): string {
+  return param.incomplete === undefined
+    ? ""
+    : `> Scan incomplete: ${param.incomplete}. What is listed came back, but the severity, chars ` +
+        `and context may change: visit the page again to rescan it.\n`;
+}
+
 function exploitNotes(
   param: AnalyzedReflectedParameter,
   capabilities: TransportCapabilities,
 ): string {
-  let out = "";
+  let out = incompleteNote(param);
   if (param.probedAfterValue !== undefined) {
     out += prefixNote(param, param.probedAfterValue);
   }
@@ -1956,6 +1963,7 @@ function optionalData({
   cspBypassFor,
   serverDecodes,
   rawQueryCache,
+  incomplete,
   extra = {},
 }: AnalyzedReflectedParameter) {
   return {
@@ -1963,6 +1971,7 @@ function optionalData({
     ...(cspBypassFor ? { cspBypassFor } : {}),
     ...(serverDecodes ? { serverDecodes: serverDecodes.id } : {}),
     ...(rawQueryCache ? { rawQueryCache } : {}),
+    ...(incomplete !== undefined ? { incomplete: true } : {}),
     ...(Object.keys(extra).length > 0 ? { extra } : {}),
   };
 }

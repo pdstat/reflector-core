@@ -1,6 +1,6 @@
 import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
 import { SOURCE, type AnalyzedReflectedParameter, type RequestParameter } from "#core/types";
-import { isScanAborted, type ScanSdk, whenAborted } from "#core/scan";
+import { isScanAborted, type ScanSdk, unlessAborted, whenAborted } from "#core/scan";
 import { buildEndpoint } from "#utils/http";
 import { addPair } from "#utils/query";
 import { randomValue } from "#utils/text";
@@ -206,7 +206,7 @@ async function probedFindings(
   const results = await checkBodyParams(found.input, sdk, found.params, true);
   const out: AnalyzedReflectedParameter[] = [];
   for (const result of results) {
-    const param = await withRawQueryCache(request, sdk, found, result);
+    const param = await unlessAborted(() => withRawQueryCache(request, sdk, found, result), result);
     if (param.confirmed || shouldLogUnconfirmed) {
       out.push({ ...param, evidence: evidenceOf(found, param) });
     }

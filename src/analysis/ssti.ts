@@ -1,6 +1,6 @@
 import type { HttpRequest, HttpResponse } from "#core/http";
 import type { AnalyzedReflectedParameter, RequestParameter, SeverityTier } from "#core/types";
-import { isScanAborted, type ScanSdk, whenAborted } from "#core/scan";
+import { isAborted, isScanAborted, type ScanSdk, unlessAborted, whenAborted } from "#core/scan";
 import { buildEndpoint } from "#utils/http";
 import { encodeForSource, mutateParamValue } from "#utils/query";
 
@@ -391,25 +391,28 @@ export async function checkSsti(
       probed.delete(k);
     }
   });
-  return probeUnprobed(reflected, { endpoint, mine, probed }, (param) =>
+  return probeUnprobed(reflected, { sdk, endpoint, mine, probed }, (param) =>
     probeParam(sdk, request, param, base),
   );
 }
 
 async function probeUnprobed(
   reflected: RequestParameter[],
-  scan: { endpoint: string; mine: string[]; probed: Set<string> },
+  scan: { sdk: ScanSdk; endpoint: string; mine: string[]; probed: Set<string> },
   probe: (param: RequestParameter) => Promise<AnalyzedReflectedParameter | undefined>,
 ): Promise<AnalyzedReflectedParameter[]> {
   const out: AnalyzedReflectedParameter[] = [];
   for (const param of reflected) {
+    if (isAborted(scan.sdk.scan)) {
+      break;
+    }
     const key = `${scan.endpoint}|${param.source}|${param.key}`;
     if (scan.probed.has(key)) {
       continue;
     }
     scan.probed.add(key);
     scan.mine.push(key);
-    const found = await probe(param);
+    const found = await unlessAborted(() => probe(param), undefined);
     if (found) {
       out.push(found);
     }

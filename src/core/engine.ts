@@ -15,7 +15,7 @@ import {
 } from "#core/extensions";
 import type { EngineHooks } from "#core/hooks";
 import type { EngineOptions } from "#core/options";
-import { abortReason, isScanAborted, type Scan, type ScanSdk } from "#core/scan";
+import { abortReason, type Scan, type ScanSdk, unlessAborted } from "#core/scan";
 import type { EngineState } from "#core/state";
 import type { Transport } from "#core/transport";
 import type { AnalyzedReflectedParameter } from "#core/types";
@@ -43,7 +43,7 @@ export interface EngineConfig {
 export interface ScanOptions {
   /** Whether unconfirmed reflections are looked for and returned. */
   shouldIncludeUnconfirmed: boolean;
-  /** Aborts the scan: its probes stop and its result is `aborted`. */
+  /** Aborts the scan: its probes stop, and its result is `aborted` with what was found. */
   signal?: AbortSignal;
 }
 
@@ -61,14 +61,21 @@ interface ScanOutcome {
   errors: ExtensionError[];
 }
 
-/** A scan's result: every reflection found, or why the scan was aborted. */
+/**
+ * A scan's result: every reflection found, or why the scan was aborted, with the reflections a
+ * probe had already confirmed. Each of those has the reason in `incomplete`.
+ */
 export type ScanResult =
   | (ScanOutcome & {
       status: "complete";
       reflections: AnalyzedReflectedParameter[];
       encodedSignals: EncodedSignal[] | undefined;
     })
-  | (ScanOutcome & { status: "aborted"; reason: string });
+  | (ScanOutcome & {
+      status: "aborted";
+      reason: string;
+      reflections: AnalyzedReflectedParameter[];
+    });
 
 /** The detection engine: scans exchanges, probing through the transport. */
 export interface Engine {
@@ -125,18 +132,26 @@ async function scanExchange(
     checksOf(config.extensions),
   );
   const outcome = { scanId: scan.id, cspAllowedJsonp, errors: sdk.errors };
+  const reflections = await enrich(config, exchange, sdk, results.flat());
   // A probe failure can be swallowed inside the checks, so the scan's own flag is the
   // authority: an aborted scan's results are partial.
   const reason = abortReason(scan);
-  if (!results || reason !== undefined) {
-    return { ...outcome, status: "aborted", reason: reason ?? HOST_ABORT };
+  if (reason !== undefined) {
+    return { ...outcome, status: "aborted", reason, reflections: provenOnly(reflections, reason) };
   }
   return {
     ...outcome,
     status: "complete",
-    reflections: await enrich(config, exchange, sdk, results.flat()),
+    reflections,
     encodedSignals: getEncodedSignals(exchange),
   };
+}
+
+// What an aborted scan can still say: an unconfirmed reflection may only lack its probes.
+function provenOnly(reflections: Found, reason: string): Found {
+  return reflections
+    .filter(({ confirmed: isConfirmed }) => isConfirmed)
+    .map((reflection) => ({ ...reflection, incomplete: reason }));
 }
 
 function followHostSignal(scan: Scan, signal: AbortSignal | undefined): void {
@@ -172,26 +187,22 @@ function scanSdk(config: BuiltEngine, scan: Scan): ScanSdk {
   };
 }
 
-// Undefined when a probe aborted the scan.
 async function runScanChecks(
   exchange: Exchange,
   sdk: ScanSdk,
   shouldIncludeUnconfirmed: boolean,
   checks: readonly Check[],
-): Promise<Found[] | undefined> {
-  try {
-    const results = await runChecks(checks, exchange, sdk, shouldIncludeUnconfirmed);
-    const header = results.get(HEADER_CHECK_ID);
-    if (header !== undefined) {
-      results.set(HEADER_CHECK_ID, await withBodyContext(sdk, exchange, header, results));
-    }
-    return [...results.values()].map((result) => result.reflections);
-  } catch (error) {
-    if (!isScanAborted(error)) {
-      throw error;
-    }
-    return undefined;
+): Promise<Found[]> {
+  const results = await runChecks(checks, exchange, sdk, shouldIncludeUnconfirmed);
+  const header = results.get(HEADER_CHECK_ID);
+  if (header !== undefined) {
+    const graded = await unlessAborted(
+      () => withBodyContext(sdk, exchange, header, results),
+      header,
+    );
+    results.set(HEADER_CHECK_ID, graded);
   }
+  return [...results.values()].map((result) => result.reflections);
 }
 
 // The header check's reflections graded by what the body shows, such as a reflected
