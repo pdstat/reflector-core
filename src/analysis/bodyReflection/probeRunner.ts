@@ -1363,7 +1363,7 @@ function recordHit(
       isHit = true;
     }
   }
-  const attrLabel = attributeQuoteBreakout(scan.detectPg, detections, acceptedCtx, marker);
+  const attrLabel = attributeBreakout(scan.detectPg, detections, acceptedCtx, marker);
   if (attrLabel) {
     addLive(state, attrLabel, marker.ch);
     isHit = true;
@@ -1765,6 +1765,36 @@ function attributeQuoteBreakout(
     return undefined;
   }
   return `Tag Attribute (${marker.ch}) Value`;
+}
+
+// The label of a char that got out of an unquoted attribute value. The label chosen for the
+// page may be a quoted attribute, which takes the same detection but is sealed.
+function unquotedAttrBreakout(
+  detectPg: Detector,
+  detections: Detections,
+  marker: Marker,
+): string | undefined {
+  if (!detections.some((detection) => detection.context === CONTEXT.ATTRIBUTE)) {
+    return undefined;
+  }
+  if (!("startsInUnquotedAttr" in detectPg)) {
+    return undefined;
+  }
+  return detectPg.startsInUnquotedAttr(marker.pre + marker.ch)
+    ? prettyPrintContext(CONTEXT.ATTRIBUTE)
+    : undefined;
+}
+
+function attributeBreakout(
+  detectPg: Detector,
+  detections: Detections,
+  acceptedCtx: Set<string>,
+  marker: Marker,
+): string | undefined {
+  return (
+    attributeQuoteBreakout(detectPg, detections, acceptedCtx, marker) ??
+    unquotedAttrBreakout(detectPg, detections, marker)
+  );
 }
 
 // Whether an ISO-2022-JP escape sent in the normal batch came back raw; undefined when none

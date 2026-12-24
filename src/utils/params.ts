@@ -9,7 +9,6 @@ import type { ParamSource, RequestParameter } from "#core/types";
 import { safeDecodeURIComponent } from "#utils/decode";
 import { buildEndpoint } from "#utils/http";
 import type { StateSdk } from "#core/state";
-import type { TrackedParam } from "#stores/trackedParam";
 import { unwrap } from "#utils/wrapped";
 
 const CHECKED_REQUEST_HEADERS = [
@@ -20,6 +19,9 @@ const CHECKED_REQUEST_HEADERS = [
   "Origin",
   "Accept-Language",
 ];
+
+// Up to this length a value occurs in most pages by chance.
+const AMBIGUOUS_VALUE_LENGTH = 2;
 
 const FETCH_METADATA_PREFIX = "sec-";
 const SKIP_REQUEST_HEADERS = new Set([
@@ -451,7 +453,6 @@ interface Enumeration {
   endpoint: string;
   method: string;
   code: number;
-  isTracking: boolean;
 }
 
 // One source's params, with the method, status and the form its source declares. A param of
@@ -484,26 +485,38 @@ function paramsOf(run: Enumeration, inputSource: InputSource): RequestParameter[
   return params;
 }
 
-// Records `param` as tested at the endpoint: false when it is unnamed or already was.
-function isNewlyTracked(run: Enumeration, param: RequestParameter): boolean {
+/** Whether a value is too short to be found by a search of the response. */
+export function isAmbiguousValue(value: string | undefined): boolean {
+  return (value ?? "").length <= AMBIGUOUS_VALUE_LENGTH;
+}
+
+// The params to test in a request with a value new to the endpoint, all of which are recorded.
+// A new value may move the others' reflections, so seen ones are listed too, except where
+// finding them would take a request of its own.
+function trackedParams(run: Enumeration, params: RequestParameter[]): RequestParameter[] {
   const store = run.sdk.state.bodyParams;
-  const tracked: TrackedParam = {
-    key: param.key,
-    value: param.value,
-    source: param.source,
-    method: param.method,
-    code: param.code,
-  };
-  if (!param.key || store.paramTested(run.endpoint, tracked)) {
-    return false;
+  const listed = new Map<string, RequestParameter>();
+  let hasNewValue = false;
+  for (const param of params) {
+    const identity = [param.source, param.key, param.value].join("\u0000");
+    if (!param.key || listed.has(identity) || store.isConfirmed(run.endpoint, param)) {
+      continue;
+    }
+    if (!store.paramTested(run.endpoint, param)) {
+      store.addParam(run.endpoint, param);
+      hasNewValue = true;
+    } else if (isAmbiguousValue(param.value)) {
+      continue;
+    }
+    listed.set(identity, param);
   }
-  store.addParam(run.endpoint, tracked);
-  return true;
+  return hasNewValue ? [...listed.values()] : [];
 }
 
 /**
  * The request's params, from each input source in order. With `shouldTrack` (not for a
- * header-only scan), params already tested at the endpoint are skipped and the rest recorded.
+ * header-only scan), a request with no value new to the endpoint gives none, and a param
+ * confirmed there by name is left out.
  */
 export function enumerateRequestParameters(
   requestOrSpec: HttpRequest | ProbeSpec,
@@ -518,11 +531,9 @@ export function enumerateRequestParameters(
     endpoint: buildEndpoint(spec),
     method: spec.getMethod() || "GET",
     code: typeof responseCode === "number" ? responseCode : 0,
-    isTracking: shouldTrack,
   };
-  const params = sdk.inputSources
-    .flatMap((inputSource) => paramsOf(run, inputSource))
-    .filter((param) => !run.isTracking || isNewlyTracked(run, param));
+  const found = sdk.inputSources.flatMap((inputSource) => paramsOf(run, inputSource));
+  const params = shouldTrack ? trackedParams(run, found) : found;
   if (params.length === 0) {
     sdk.hooks.log("[Reflector++] No (new) parameters found");
   }

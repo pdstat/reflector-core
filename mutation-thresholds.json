@@ -15,6 +15,7 @@
   "src/utils/base64.ts": 86,
   "src/utils/contexts.ts": 84,
   "src/utils/decode.ts": 85,
+  "src/utils/escapedCopies.ts": 77,
   "src/utils/http.ts": 60,
   "src/utils/params.ts": 55,
   "src/utils/query.ts": 70,

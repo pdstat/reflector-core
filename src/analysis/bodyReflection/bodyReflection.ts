@@ -9,9 +9,11 @@ import {
   type UrlSink,
 } from "#core/types";
 import { type ScanSdk, unlessAborted, whenAborted, isAborted } from "#core/scan";
+import { findEscapedCopies, withPlainCopies } from "#utils/escapedCopies";
 import { findBaselineMatches, randomValue, type BaselineMatch } from "#utils/text";
 import { isRefererParam } from "#analysis/delivery";
 import {
+  baseContentType,
   buildEndpoint,
   isEventStream,
   pageSchemeOf,
@@ -54,6 +56,10 @@ import {
 } from "#analysis/charsetMeta";
 import { SEVERITY_ORDER } from "#core/types";
 
+// The "contexts" of a value that is looked for only in its encoded forms.
+const ENCODED_ONLY = ["encoded-only"];
+// The length of the word a copy of an escaped value is read as.
+const PLAIN_COPY_LENGTH = 12;
 const JSON_MIME = "application/json";
 const SEMICOLON = ";";
 
@@ -101,6 +107,7 @@ interface BodyScan {
   input: Exchange;
   request: HttpRequest;
   bodyText: string;
+  bodyKind: BodyKind;
   tags: ReturnType<typeof getTags>;
   payloadGenerator: {
     generate: (sdk: HookSdk, value: string) => GeneratedPayload;
@@ -114,7 +121,7 @@ interface BodyScan {
   isJsResponse: boolean;
   isNonRenderedBody: boolean;
   // An XML document or an event stream, read by its own generator (Q16).
-  structured?: "xml" | "sse" | undefined;
+  structured?: StructuredKind | undefined;
   // A script or JSON response, where a value can name a JSONP callback (Q20).
   scriptLike: boolean;
   logUnconfirmed: boolean;
@@ -128,6 +135,8 @@ interface BodyScan {
   loadableAsPage: boolean;
   // Findings beside a param's own: its no-charset finding.
   extra: ReflectedParameter[];
+  // Where matches in bodyText stand in the response, when escaped copies were read as words.
+  asInResponse?: (matches: Array<[number, number]>) => Array<[number, number]>;
 }
 
 // `reflectedOut` collects every param whose value the body echoes literally, confirmed or
@@ -240,10 +249,6 @@ async function checkOwnBaseline(
   return found.map((reflected) => withProbeEvidence(reflected, response));
 }
 
-function contentTypeBaseOf(rawContentType: string | string[] | undefined): string | undefined {
-  return nonBlankHeaderValue(rawContentType)?.toLowerCase().split(";")[0];
-}
-
 /** Where checkBodyParams collects echoed params, and the exchange it probes against. */
 export interface BodyParamsOptions {
   reflectedOut?: RequestParameter[];
@@ -263,17 +268,12 @@ export async function checkBodyParams(
   const { request, response } = options.baseline ?? input;
   const bodyText = response.getBody()?.toText() || "";
   const rawContentType = response.getHeader("Content-Type");
-  const contentTypeBase = contentTypeBaseOf(rawContentType);
-  const isJsonResponse = contentTypeBase === JSON_MIME;
+  const isJsonResponse = baseContentType(rawContentType) === JSON_MIME;
   // Standalone JS response: the whole body is script. Classify by JS string state and
   // score as JS execution (minus the HTML-tag-escape criticals an external script can't reach).
   const isJsResponse = isJsContentType(rawContentType);
   const structured = structuredKind(rawContentType);
-  const payloadGenerator = payloadGeneratorFor(bodyText, {
-    isJson: isJsonText(rawContentType),
-    isJs: isJsResponse,
-    structured,
-  });
+  const bodyKind = { isJson: isJsonText(rawContentType), isJs: isJsResponse, structured };
   const endpoint = buildEndpoint(request);
 
   const scan: BodyScan = {
@@ -281,11 +281,12 @@ export async function checkBodyParams(
     input,
     request,
     bodyText,
+    bodyKind,
     tags: getTags(bodyText),
-    payloadGenerator,
+    payloadGenerator: payloadGeneratorFor(bodyText, bodyKind),
     endpoint,
     baselineCode: response.getCode(),
-    hasType: contentTypeBase !== undefined,
+    hasType: nonBlankHeaderValue(rawContentType) !== undefined,
     isJsResponse,
     structured,
     scriptLike: isJsResponse || isJsonResponse,
@@ -360,13 +361,13 @@ async function checkParameter(
   // Params start together: without a turn each, every param's baseline search (several
   // scans of the body when there is no literal echo) runs in one block.
   await sdk.hooks.yieldToHost();
+  const escaped = findEscapedCopies(bodyText, param.value, param.form);
+  if (escaped.length > 0) {
+    return probeEscapedCopies(scan, param, escaped);
+  }
   const baseline = findBaselineMatches(bodyText, param.value, param.form, sdk.codecs, sdk);
   if (baseline.matches.length === 0) {
-    // An encoded echo matters where the browser decodes it (HTML); in a script or JSON
-    // response it is only the value passed along, usually in another URL.
-    if (!scan.scriptLike) {
-      detectEncodedOnly(sdk, scan.input, { ...param, value: param.value }, bodyText);
-    }
+    checkEncodedOnly(scan, { ...param, value: param.value });
     return undefined; // strict: no literal echo
   }
   // Probe markers are lowercase: where the server upper-cases the value, read probes folded.
@@ -375,7 +376,55 @@ async function checkParameter(
   return found && baseline.decodedBy ? { ...found, serverDecodes: baseline.decodedBy } : found;
 }
 
-type StructuredKind = NonNullable<BodyScan["structured"]>;
+// Probes a value the page holds escaped ("a&amp;b"). Its copies are read as one plain word each,
+// since only where they stand tells their contexts; the findings quote the page as it is.
+async function probeEscapedCopies(
+  scan: BodyScan,
+  param: RequestParameter,
+  copies: Array<[number, number]>,
+): Promise<ReflectedParameter | undefined> {
+  const needle = randomValue(scan.sdk.hooks, PLAIN_COPY_LENGTH);
+  const page = withPlainCopies(scan.bodyText, copies, needle);
+  const copyAt = new Map(page.ranges.map(([start], index) => [start, copies[index]]));
+  function asInResponse(matches: Array<[number, number]>): Array<[number, number]> {
+    return matches.map((match) => copyAt.get(match[0]) ?? match);
+  }
+  const plain: BodyScan = {
+    ...scan,
+    bodyText: page.text,
+    tags: getTags(page.text),
+    payloadGenerator: payloadGeneratorFor(page.text, scan.bodyKind),
+    asInResponse,
+  };
+  const found = await probeReflection(plain, param, { matches: page.ranges, needle });
+  return found && { ...found, matches: asInResponse(found.matches) };
+}
+
+// An encoded echo matters where the browser decodes it (HTML); in a script or JSON response it
+// is only the value passed along, usually in another URL.
+function checkEncodedOnly(scan: BodyScan, param: RequestParameter & { value: string }): void {
+  const isTested = scan.sdk.state.bodyParams.testedIn(scan.endpoint, param, ENCODED_ONLY);
+  if (scan.scriptLike || isTested) {
+    return;
+  }
+  noteTested(scan, param, ENCODED_ONLY);
+  detectEncodedOnly(scan.sdk, scan.input, param, scan.bodyText);
+}
+
+// An aborted scan has released its params already: the next request tests them again.
+function noteTested({ sdk, endpoint }: BodyScan, param: RequestParameter, contexts: string[]) {
+  if (!isAborted(sdk.scan)) {
+    sdk.state.bodyParams.addParam(endpoint, param, contexts);
+  }
+}
+
+type StructuredKind = "xml" | "sse";
+
+interface BodyKind {
+  isJson: boolean;
+  isJs: boolean;
+  structured: StructuredKind | undefined;
+}
 
 // An XML document or an event stream: read by its own generator, not as a page.
 function structuredKind(rawContentType: string | string[] | undefined): StructuredKind | undefined {
@@ -388,10 +437,7 @@ function structuredKind(rawContentType: string | string[] | undefined): Structur
   return undefined;
 }
 
-function payloadGeneratorFor(
-  bodyText: string,
-  kind: { isJson: boolean; isJs: boolean; structured: StructuredKind | undefined },
-): BodyScan["payloadGenerator"] {
+function payloadGeneratorFor(bodyText: string, kind: BodyKind): BodyScan["payloadGenerator"] {
   if (kind.isJson) {
     return new JsonResponseBodyPayloadGenerator(bodyText);
   }
@@ -467,6 +513,7 @@ async function probeReflection(
   if (scan.sdk.state.bodyParams.capped(scan.endpoint, param, analysis.reflectedIn)) {
     return undefined;
   }
+  noteTested(scan, param, analysis.reflectedIn);
   const run = await probeOrRetry(
     scan,
     param,
@@ -618,7 +665,7 @@ async function overridingFindingOf(
     ? metaOverride(outcome, graded, metaAt)
     : await attributeOverride(outcome, graded);
   if (override) {
-    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
+    noteConfirmed(outcome, override);
   }
   return override;
 }
@@ -678,12 +725,7 @@ async function confirmedFinding(
   const markerCount = await markerCountOf(outcome);
   const reflectionCount =
     markerCount !== undefined && markerCount !== baseline.matches.length ? markerCount : undefined;
-  // Reflection confirmed here: dedupe this param by name from now on, so later values are not
-  // re-probed now that a finding exists for it. An aborted scan has not finished with it.
-  if (!isAborted(scan.sdk.scan)) {
-    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
-  }
-  return {
+  const found: ReflectedParameter = {
     name: outcome.param.key,
     matches: baseline.matches,
     ...(reflectionCount !== undefined ? { reflectionCount } : {}),
@@ -698,6 +740,25 @@ async function confirmedFinding(
     ...unverifiedJwt(outcome.param),
     ...probeDetails(outcome.run),
   };
+  // An aborted scan has not finished with the param.
+  if (!isAborted(scan.sdk.scan)) {
+    noteConfirmed(outcome, found);
+  }
+  return found;
+}
+
+// Keeps later values of a confirmed param from being probed again: at once from high severity
+// up. Below it the value counts towards the cap, as another page of the endpoint can put the
+// same context there unescaped (text escaped on one view, raw on the next).
+function noteConfirmed(
+  { scan, param, analysis }: ProbeOutcome,
+  { severity }: ReflectedParameter,
+): void {
+  if (SEVERITY_ORDER[severity] <= SEVERITY_ORDER.high) {
+    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, param);
+    return;
+  }
+  countTowardsCap(scan, param, analysis.reflectedIn);
 }
 
 // What the probes learnt beyond the chars: forms that got through, forms refused, a JS trap,
@@ -743,8 +804,7 @@ function unverifiedJwtFinding(
   if (!outcome.run.probes.reflected || !isJwt || isAborted(scan.sdk.scan)) {
     return undefined;
   }
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
-  return {
+  const found: ReflectedParameter = {
     name: outcome.param.key,
     matches: baseline.matches,
     context: graded.resolvedCtx,
@@ -754,6 +814,8 @@ function unverifiedJwtFinding(
     severity: "low",
     ...unverifiedJwt(outcome.param),
   };
+  noteConfirmed(outcome, found);
+  return found;
 }
 
 // A callback name with no char that ends it: one dotted probe tells whether it is ours (Q20).
@@ -770,8 +832,9 @@ async function callbackFinding(outcome: ProbeOutcome): Promise<ReflectedParamete
   if (!callback || isAborted(sdk.scan)) {
     return undefined;
   }
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
-  return jsonpFinding(outcome.param, baseline.matches, callback.dot);
+  const found = jsonpFinding(outcome.param, baseline.matches, callback.dot);
+  noteConfirmed(outcome, found);
+  return found;
 }
 
 // A redirect whose body has no type and no tag, and takes none: text a browser neither shows
@@ -941,7 +1004,7 @@ function noteCharset(
   const context = charsetLabel(hasEscapes, resolvedCtx);
   scan.extra.push({
     name: param.key,
-    matches,
+    matches: scan.asInResponse?.(matches) ?? matches,
     context,
     source: param.source,
     value: param.value,
@@ -1012,13 +1075,16 @@ function noteUnconfirmed(
   reflectedIn: string[],
   hasBatchFailed: boolean,
 ): void {
-  if (hasBatchFailed || isAborted(scan.sdk.scan)) {
-    return;
+  if (!hasBatchFailed && !isAborted(scan.sdk.scan)) {
+    countTowardsCap(scan, param, reflectedIn);
   }
+}
+
+function countTowardsCap(scan: BodyScan, param: RequestParameter, reflectedIn: string[]): void {
   if (scan.sdk.state.bodyParams.recordUnconfirmed(scan.endpoint, param, reflectedIn)) {
     scan.sdk.hooks.log(
       `[Reflector++] "${param.key}" on ${scan.endpoint} capped after ` +
-        `${String(UNCONFIRMED_VALUE_CAP)} unconfirmed values in {${reflectedIn.join(", ")}}; ` +
+        `${String(UNCONFIRMED_VALUE_CAP)} values without a high finding in {${reflectedIn.join(", ")}}; ` +
         `not probing new values there until reload`,
     );
   }

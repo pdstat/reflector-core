@@ -44,6 +44,12 @@ describe("passesContentTypeGating", () => {
     expect(passesContentTypeGating("text/html; charset=UTF-8", undefined, HTML_TYPES)).toBe(true);
   });
 
+  test("ignores white space around the type, as a browser does", () => {
+    expect(passesContentTypeGating("text/html ; charset=utf-8", undefined, HTML_TYPES)).toBe(true);
+    expect(passesContentTypeGating(" Text/HTML", "nosniff", HTML_TYPES)).toBe(true);
+    expect(passesContentTypeGating("text / html", undefined, HTML_TYPES)).toBe(false);
+  });
+
   test("returns true for xhtml+xml (html-like)", () => {
     expect(passesContentTypeGating("application/xhtml+xml", undefined, HTML_TYPES)).toBe(true);
   });

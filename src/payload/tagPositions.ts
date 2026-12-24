@@ -71,6 +71,21 @@ const RAW_TEXT = [
 ] as const;
 type RawTextName = (typeof RAW_TEXT)[number];
 
+// Their content is SVG or MathML, where "/>" closes any element.
+const FOREIGN = ["svg", "math"];
+
+/**
+ * Lower case at the same offsets as `text`: toLowerCase() makes "\u0130" two units long, which
+ * shifts every offset after it.
+ */
+export function lowerInPlace(text: string): string {
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) {
+    return lower;
+  }
+  return text.replace(/[A-Z]+/g, (run) => run.toLowerCase());
+}
+
 /** True for the characters a JS regex `\s` matches. */
 export function isJsSpace(code: number): boolean {
   if (code <= SPACE) {
@@ -118,6 +133,9 @@ export class TagPositions {
   private readonly markupSpans: MarkupSpan[] = [];
   private readonly scans = new Map<number, TagScan>();
   private lower?: string;
+  private foreignDepth = 0;
+  private noscriptSpans?: Array<{ start: number; end: number }>;
+  private plaintextStart?: number;
   private nextGt = NOT_SEARCHED;
   private nextEq = NOT_SEARCHED;
 
@@ -144,6 +162,36 @@ export class TagPositions {
       }
     }
     return found;
+  }
+
+  /**
+   * Whether body[pos] is in a <noscript>: text up to its end tag where scripts run, whatever
+   * markup it holds.
+   */
+  isInNoscript(pos: number): boolean {
+    this.noscriptSpans ??= this.readNoscriptSpans();
+    return this.noscriptSpans.some((span) => span.start < pos && pos < span.end);
+  }
+
+  private readNoscriptSpans(): Array<{ start: number; end: number }> {
+    const spans: Array<{ start: number; end: number }> = [];
+    let end = 0;
+    for (const start of this.tagStarts()) {
+      if (start < end || !this.isNamed(start + 1, "noscript")) {
+        continue;
+      }
+      const close = this.lowerBody().indexOf("</noscript", start);
+      end = close === -1 ? this.body.length : close;
+      spans.push({ start, end });
+    }
+    return spans;
+  }
+
+  /** Whether a <plaintext>, which nothing closes, starts before body[pos]. */
+  isAfterPlaintext(pos: number): boolean {
+    this.plaintextStart ??=
+      this.tagStarts().find((start) => this.isNamed(start + 1, "plaintext")) ?? this.body.length;
+    return pos > this.plaintextStart;
   }
 
   /**
@@ -266,30 +314,41 @@ export class TagPositions {
   // Reads what the "<" at `i` opens, recording a tag start in `out`. Returns where to look
   // for the next "<", or -1 when the rest of the body is inside it.
   private afterLt(i: number, out: number[]): number {
-    const body = this.body;
-    const code = body.charCodeAt(i + 1);
+    const code = this.body.charCodeAt(i + 1);
     if (isAsciiLetter(code)) {
       out.push(i);
-      const end = this.startTagEnd(i);
-      if (end === -1) {
-        return -1;
-      }
-      const name = this.rawTextName(i + 1);
-      if (!name) {
-        return end + 1;
-      }
-      const close = this.lowerBody().indexOf(`</${name}`, end + 1);
-      this.markupSpans.push({
-        start: end + 1,
-        end: close === -1 ? this.body.length : close,
-        kind: name,
-      });
-      return close;
+      return this.afterStartTag(i);
     }
-    if (code === SLASH && isAsciiLetter(body.charCodeAt(i + 2))) {
+    if (code === SLASH && isAsciiLetter(this.body.charCodeAt(i + 2))) {
       out.push(i);
+      if (this.isForeignRoot(i + 2)) {
+        this.foreignDepth = Math.max(0, this.foreignDepth - 1);
+      }
     }
     return this.afterMarkup(i, code);
+  }
+
+  // After the start tag at `start`: past its ">", or at the end tag of its raw text.
+  private afterStartTag(start: number): number {
+    const end = this.startTagEnd(start);
+    if (end === -1) {
+      return -1;
+    }
+    const isSelfClosed = this.body.charCodeAt(end - 1) === SLASH;
+    if (!isSelfClosed && this.isForeignRoot(start + 1)) {
+      this.foreignDepth++;
+    }
+    const name = this.rawTextName(start + 1);
+    if (!name || (isSelfClosed && this.foreignDepth > 0)) {
+      return end + 1;
+    }
+    const close = this.lowerBody().indexOf(`</${name}`, end + 1);
+    this.markupSpans.push({
+      start: end + 1,
+      end: close === -1 ? this.body.length : close,
+      kind: name,
+    });
+    return close;
   }
 
   // After a "<" that opens no start tag: past a comment, an end tag or other "<!" / "<?" /
@@ -321,17 +380,21 @@ export class TagPositions {
 
   // The raw text element whose name starts at `nameStart`, if it is one.
   private rawTextName(nameStart: number): RawTextName | undefined {
+    return RAW_TEXT.find((name) => this.isNamed(nameStart, name));
+  }
+
+  private isForeignRoot(nameStart: number): boolean {
+    return FOREIGN.some((name) => this.isNamed(nameStart, name));
+  }
+
+  // Whether the tag name starting at `nameStart` is `name`, and not only starts with it.
+  private isNamed(nameStart: number, name: string): boolean {
     const lower = this.lowerBody();
-    for (const name of RAW_TEXT) {
-      if (!lower.startsWith(name, nameStart)) {
-        continue;
-      }
-      const after = lower.charCodeAt(nameStart + name.length);
-      if (Number.isNaN(after) || after === GREATER_THAN || after === SLASH || isJsSpace(after)) {
-        return name;
-      }
+    if (!lower.startsWith(name, nameStart)) {
+      return false;
     }
-    return undefined;
+    const after = lower.charCodeAt(nameStart + name.length);
+    return Number.isNaN(after) || after === GREATER_THAN || after === SLASH || isJsSpace(after);
   }
 
   // Offset of the ">" ending the start tag at `start`, skipping quoted attribute values, or
@@ -388,7 +451,7 @@ export class TagPositions {
   }
 
   private lowerBody(): string {
-    this.lower ??= this.body.toLowerCase();
+    this.lower ??= lowerInPlace(this.body);
     return this.lower;
   }
 

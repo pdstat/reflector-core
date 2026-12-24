@@ -17,7 +17,7 @@ export default defineConfig({
         autoUpdate: (measured: number): number => Math.floor(measured),
         statements: 96,
         branches: 91,
-        functions: 98,
+        functions: 99,
         lines: 96,
       },
     },

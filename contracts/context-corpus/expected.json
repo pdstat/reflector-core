@@ -352,6 +352,111 @@
       "expected": "attributeInQuote"
     },
     {
+      "name": "meta refresh with an upper-case url",
+      "type": "html",
+      "body": "<meta http-equiv=\"refresh\" content=\"0;URL=FUZZ_pAr1tY7q\">",
+      "index": 42,
+      "labels": [
+        "metaRefresh",
+        "attrInDQuote"
+      ],
+      "expected": "attributeInQuote"
+    },
+    {
+      "name": "title then href of one link",
+      "type": "html",
+      "body": "<a title=\"FUZZ_pAr1tY7q\" href=\"FUZZ_pAr1tY7q\">x</a>",
+      "index": 10,
+      "labels": [
+        "attributeInQuote",
+        "attrInDQuote",
+        "schemeTarget:click",
+        "urlAttrInQuote"
+      ],
+      "expected": "attributeInQuote"
+    },
+    {
+      "name": "value then handler of one input",
+      "type": "html",
+      "body": "<input value=\"FUZZ_pAr1tY7q\" onfocus=\"track('FUZZ_pAr1tY7q')\">",
+      "index": 14,
+      "labels": [
+        "attributeInQuote",
+        "attrInDQuote",
+        "eventHandlerAttrInQuote",
+        "eventHandlerNestedString:'\""
+      ],
+      "expected": "eventHandler"
+    },
+    {
+      "name": "href query then handler of one link",
+      "type": "html",
+      "body": "<a href=\"/s?q=FUZZ_pAr1tY7q\" onclick=\"track('FUZZ_pAr1tY7q')\">x</a>",
+      "index": 14,
+      "labels": [
+        "urlAttrInQuote",
+        "attrInDQuote",
+        "eventHandlerAttrInQuote",
+        "eventHandlerNestedString:'\""
+      ],
+      "expected": "eventHandler"
+    },
+    {
+      "name": "quoted then unquoted attribute of one input",
+      "type": "html",
+      "body": "<input value=\"FUZZ_pAr1tY7q\" data-q=FUZZ_pAr1tY7q>",
+      "index": 14,
+      "labels": [
+        "attributeInQuote",
+        "attrInDQuote",
+        "attribute"
+      ],
+      "expected": "attributeInQuote"
+    },
+    {
+      "name": "alt then srcset of one image",
+      "type": "html",
+      "body": "<img alt=\"FUZZ_pAr1tY7q\" srcset=\"/FUZZ_pAr1tY7q.png 2x\">",
+      "index": 10,
+      "labels": [
+        "attributeInQuote",
+        "attrInDQuote",
+        "srcsetUrlInQuote"
+      ],
+      "expected": "attributeInQuote"
+    },
+    {
+      "name": "attributes of one tag with no space between",
+      "type": "html",
+      "body": "<input type=\"text\"value=\"FUZZ_pAr1tY7q\">",
+      "index": 25,
+      "labels": [
+        "attributeInQuote",
+        "attrInDQuote"
+      ],
+      "expected": "attributeInQuote"
+    },
+    {
+      "name": "text after a self-closed svg style",
+      "type": "html",
+      "body": "<svg><style/></svg><p>FUZZ_pAr1tY7q</p>",
+      "index": 22,
+      "labels": [
+        "html"
+      ],
+      "expected": "html"
+    },
+    {
+      "name": "text after a custom element named like title",
+      "type": "html",
+      "body": "<title-bar>x</title-bar><p>FUZZ_pAr1tY7q</p>",
+      "index": 27,
+      "labels": [
+        "html"
+      ],
+      "expected": "html"
+    },
+    {
       "name": "attribute single-quoted",
       "type": "html",
       "body": "<div class='a FUZZ_pAr1tY7q'>x</div>",
