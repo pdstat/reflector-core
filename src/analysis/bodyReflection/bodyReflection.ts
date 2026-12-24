@@ -13,6 +13,7 @@ import { findEscapedCopies, withPlainCopies } from "#utils/escapedCopies";
 import { findBaselineMatches, randomValue, type BaselineMatch } from "#utils/text";
 import { isRefererParam } from "#analysis/delivery";
 import {
+  baseContentType,
   buildEndpoint,
   isEventStream,
   pageSchemeOf,
@@ -248,10 +249,6 @@ async function checkOwnBaseline(
   return found.map((reflected) => withProbeEvidence(reflected, response));
 }
 
-function contentTypeBaseOf(rawContentType: string | string[] | undefined): string | undefined {
-  return nonBlankHeaderValue(rawContentType)?.toLowerCase().split(";")[0];
-}
-
 /** Where checkBodyParams collects echoed params, and the exchange it probes against. */
 export interface BodyParamsOptions {
   reflectedOut?: RequestParameter[];
@@ -271,8 +268,7 @@ export async function checkBodyParams(
   const { request, response } = options.baseline ?? input;
   const bodyText = response.getBody()?.toText() || "";
   const rawContentType = response.getHeader("Content-Type");
-  const contentTypeBase = contentTypeBaseOf(rawContentType);
-  const isJsonResponse = contentTypeBase === JSON_MIME;
+  const isJsonResponse = baseContentType(rawContentType) === JSON_MIME;
   // Standalone JS response: the whole body is script. Classify by JS string state and
   // score as JS execution (minus the HTML-tag-escape criticals an external script can't reach).
   const isJsResponse = isJsContentType(rawContentType);
@@ -290,7 +286,7 @@ export async function checkBodyParams(
     payloadGenerator: payloadGeneratorFor(bodyText, bodyKind),
     endpoint,
     baselineCode: response.getCode(),
-    hasType: contentTypeBase !== undefined,
+    hasType: nonBlankHeaderValue(rawContentType) !== undefined,
     isJsResponse,
     structured,
     scriptLike: isJsResponse || isJsonResponse,
