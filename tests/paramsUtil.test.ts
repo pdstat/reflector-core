@@ -117,11 +117,20 @@ describe("enumerateRequestParameters", () => {
 
   test("a seen param is listed again beside one with a new value, unless it is ambiguous", () => {
     const sdk = makeSdk();
-    const base = uniqueSpec({ query: "q=hello&page=1" });
+    const base = uniqueSpec({ query: "q=hello&page=12" });
     enumerateRequestParameters(base, sdk, 200, true);
-    const next = { ...base, getQuery: () => "q=hello&q=hello&page=1&view=print" };
+    const next = { ...base, getQuery: () => "q=hello&q=hello&page=12&view=print" };
     const out = enumerateRequestParameters(next, sdk, 200, true);
     expect(out.map((param) => param.key)).toEqual(["q", "view"]);
+  });
+
+  test("a seen param of three chars is listed again, one with no name never is", () => {
+    const sdk = makeSdk();
+    const base = uniqueSpec({ query: "q=abc&=unnamed" });
+    expect(enumerateRequestParameters(base, sdk, 200, true).map(({ key }) => key)).toEqual(["q"]);
+    const next = { ...base, getQuery: () => "q=abc&=unnamed&view=print" };
+    const out = enumerateRequestParameters(next, sdk, 200, true);
+    expect(out.map(({ key }) => key)).toEqual(["q", "view"]);
   });
 
   test("a param confirmed by name is not listed again", () => {

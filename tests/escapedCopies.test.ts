@@ -132,6 +132,8 @@ describe("a value that comes back escaped", () => {
 describe("findEscapedCopies", () => {
   test.each([
     ["a named entity", "a&amp;b=c", "a&b=c"],
+    ["escaped angle brackets", "a&lt;b&gt;c", "a<b>c"],
+    ["escaped quotes", "a&quot;b&apos;c", `a"b'c`],
     ["a decimal entity", "a&#38;b=c", "a&b=c"],
     ["a padded decimal entity", "it&#039;s", "it's"],
     ["a hex entity", "it&#x27;s", "it's"],
@@ -141,7 +143,8 @@ describe("findEscapedCopies", () => {
     ["an upper-case unicode escape", "a\\u002Fbcd", "a/bcd"],
     ["a byte escape", "a\\x2fbcd", "a/bcd"],
     ["an upper-case byte escape", "a\\x2Fbcd", "a/bcd"],
-    ["an escaped line break", "ab\\ncd", "ab\ncd"],
+    ["escaped line breaks and tabs", "ab\\r\\n\\tcd", "ab\r\n\tcd"],
+    ["the longest of two readings", "-- &amp;a", "-- &a"],
     ["an accented letter", "caf\\u00e9", "café"],
     ["a surrogate pair", "hi \\ud83d\\ude00", "hi 😀"],
     ["an entity of a surrogate pair", "hi &#128512;", "hi 😀"],
@@ -161,9 +164,25 @@ describe("findEscapedCopies", () => {
     expect(findEscapedCopies("a b&amp;c", "a+b%26c", "percent")).toEqual([]);
   });
 
+  test("tells copies that touch from ones that overlap", () => {
+    const touching = "a&amp;bca&amp;bca&bc";
+    expect(findEscapedCopies(touching, "a&bc", "verbatim")).toEqual([
+      [0, 8],
+      [8, 16],
+      [16, 20],
+    ]);
+    const overlapping = "one&#47;one/one one/one";
+    expect(findEscapedCopies(overlapping, "one/one", "verbatim")).toEqual([
+      [0, 11],
+      [16, 23],
+    ]);
+  });
+
   test.each([
     ["only raw copies", "a&b=c a&b=c", "a&b=c"],
     ["part of it", "a&amp;b", "a&b=c"],
+    ["a byte escape of a char above a byte", "caf\\x20ac", "caf\u20ac"],
+    ["a backslash before an accented letter", "caf\\\u00e9", "caf\u00e9"],
     ["another start", "/b&amp;cd", "ab&cd"],
     ["a value of letters", "hello &amp; hello", "hello"],
     ["a value too short to tell from chance", "a&amp;b", "a&b"],
