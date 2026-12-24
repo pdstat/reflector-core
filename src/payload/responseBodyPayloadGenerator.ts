@@ -1636,6 +1636,18 @@ class ResponseBodyPayloadGenerator {
     return undefined;
   }
 
+  /** Whether `text` starts in an unquoted attribute value anywhere in the body. */
+  public startsInUnquotedAttr(text: string): boolean {
+    let pos = this.body.indexOf(text);
+    while (pos !== -1) {
+      if (this.tagPositionAt(pos) === "unquoted") {
+        return true;
+      }
+      pos = this.body.indexOf(text, pos + 1);
+    }
+    return false;
+  }
+
   // ------- detect() helper breakdown -------
   private detectAttributeQuotePayload(probe: DetectProbe) {
     const { sdk, ctx, payload, out } = probe;
@@ -2835,8 +2847,8 @@ class ResponseBodyPayloadGenerator {
    * Ordering & Determinism:
    *  - Sets (payloadSet/contextSet) preserve logical insertion order by operating on a Set then
    *    spreading to arrays at the end – consistent test snapshots rely on stable ordering of traversal.
-   *  - Early returns in handlers ensure the *first* structural match for a node governs classification,
-   *    preventing double counting the same occurrence into multiple mutually exclusive contexts.
+   *  - A node is a script or style, text, a comment or an element: the first handler that takes it
+   *    classifies it. Each attribute of an element that holds the value is classified by itself.
    *
    * Complexity:
    *  Let N = total DOM nodes, A = total attributes on candidate elements.
@@ -3412,7 +3424,6 @@ class ResponseBodyPayloadGenerator {
         payloadSet,
         contextSet,
       });
-      return;
     }
   }
 
