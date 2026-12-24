@@ -9,6 +9,7 @@ import {
   type UrlSink,
 } from "#core/types";
 import { type ScanSdk, unlessAborted, whenAborted, isAborted } from "#core/scan";
+import { findEscapedCopies, withPlainCopies } from "#utils/escapedCopies";
 import { findBaselineMatches, randomValue, type BaselineMatch } from "#utils/text";
 import { isRefererParam } from "#analysis/delivery";
 import {
@@ -56,6 +57,8 @@ import { SEVERITY_ORDER } from "#core/types";
 
 // The "contexts" of a value that is looked for only in its encoded forms.
 const ENCODED_ONLY = ["encoded-only"];
+// The length of the word a copy of an escaped value is read as.
+const PLAIN_COPY_LENGTH = 12;
 const JSON_MIME = "application/json";
 const SEMICOLON = ";";
 
@@ -103,6 +106,7 @@ interface BodyScan {
   input: Exchange;
   request: HttpRequest;
   bodyText: string;
+  bodyKind: BodyKind;
   tags: ReturnType<typeof getTags>;
   payloadGenerator: {
     generate: (sdk: HookSdk, value: string) => GeneratedPayload;
@@ -116,7 +120,7 @@ interface BodyScan {
   isJsResponse: boolean;
   isNonRenderedBody: boolean;
   // An XML document or an event stream, read by its own generator (Q16).
-  structured?: "xml" | "sse" | undefined;
+  structured?: StructuredKind | undefined;
   // A script or JSON response, where a value can name a JSONP callback (Q20).
   scriptLike: boolean;
   logUnconfirmed: boolean;
@@ -130,6 +134,8 @@ interface BodyScan {
   loadableAsPage: boolean;
   // Findings beside a param's own: its no-charset finding.
   extra: ReflectedParameter[];
+  // Where matches in bodyText stand in the response, when escaped copies were read as words.
+  asInResponse?: (matches: Array<[number, number]>) => Array<[number, number]>;
 }
 
 // `reflectedOut` collects every param whose value the body echoes literally, confirmed or
@@ -271,11 +277,7 @@ export async function checkBodyParams(
   // score as JS execution (minus the HTML-tag-escape criticals an external script can't reach).
   const isJsResponse = isJsContentType(rawContentType);
   const structured = structuredKind(rawContentType);
-  const payloadGenerator = payloadGeneratorFor(bodyText, {
-    isJson: isJsonText(rawContentType),
-    isJs: isJsResponse,
-    structured,
-  });
+  const bodyKind = { isJson: isJsonText(rawContentType), isJs: isJsResponse, structured };
   const endpoint = buildEndpoint(request);
 
   const scan: BodyScan = {
@@ -283,8 +285,9 @@ export async function checkBodyParams(
     input,
     request,
     bodyText,
+    bodyKind,
     tags: getTags(bodyText),
-    payloadGenerator,
+    payloadGenerator: payloadGeneratorFor(bodyText, bodyKind),
     endpoint,
     baselineCode: response.getCode(),
     hasType: contentTypeBase !== undefined,
@@ -362,6 +365,10 @@ async function checkParameter(
   // Params start together: without a turn each, every param's baseline search (several
   // scans of the body when there is no literal echo) runs in one block.
   await sdk.hooks.yieldToHost();
+  const escaped = findEscapedCopies(bodyText, param.value, param.form);
+  if (escaped.length > 0) {
+    return probeEscapedCopies(scan, param, escaped);
+  }
   const baseline = findBaselineMatches(bodyText, param.value, param.form, sdk.codecs, sdk);
   if (baseline.matches.length === 0) {
     checkEncodedOnly(scan, { ...param, value: param.value });
@@ -371,6 +378,30 @@ async function checkParameter(
   const probing = isUpperCased(baseline) ? { ...scan, sdk: withLowerCasedProbes(scan.sdk) } : scan;
   const found = await probeReflection(probing, param, baseline);
   return found && baseline.decodedBy ? { ...found, serverDecodes: baseline.decodedBy } : found;
+}
+
+// Probes a value the page holds escaped ("a&amp;b"). Its copies are read as one plain word each,
+// since only where they stand tells their contexts; the findings quote the page as it is.
+async function probeEscapedCopies(
+  scan: BodyScan,
+  param: RequestParameter,
+  copies: Array<[number, number]>,
+): Promise<ReflectedParameter | undefined> {
+  const needle = randomValue(scan.sdk.hooks, PLAIN_COPY_LENGTH);
+  const page = withPlainCopies(scan.bodyText, copies, needle);
+  const copyAt = new Map(page.ranges.map(([start], index) => [start, copies[index]]));
+  function asInResponse(matches: Array<[number, number]>): Array<[number, number]> {
+    return matches.map((match) => copyAt.get(match[0]) ?? match);
+  }
+  const plain: BodyScan = {
+    ...scan,
+    bodyText: page.text,
+    tags: getTags(page.text),
+    payloadGenerator: payloadGeneratorFor(page.text, scan.bodyKind),
+    asInResponse,
+  };
+  const found = await probeReflection(plain, param, { matches: page.ranges, needle });
+  return found && { ...found, matches: asInResponse(found.matches) };
 }
 
 // An encoded echo matters where the browser decodes it (HTML); in a script or JSON response it
@@ -391,7 +422,13 @@ function noteTested({ sdk, endpoint }: BodyScan, param: RequestParameter, contex
   }
 }
 
-type StructuredKind = NonNullable<BodyScan["structured"]>;
+type StructuredKind = "xml" | "sse";
+
+interface BodyKind {
+  isJson: boolean;
+  isJs: boolean;
+  structured: StructuredKind | undefined;
+}
 
 // An XML document or an event stream: read by its own generator, not as a page.
 function structuredKind(rawContentType: string | string[] | undefined): StructuredKind | undefined {
@@ -404,10 +441,7 @@ function structuredKind(rawContentType: string | string[] | undefined): Structur
   return undefined;
 }
 
-function payloadGeneratorFor(
-  bodyText: string,
-  kind: { isJson: boolean; isJs: boolean; structured: StructuredKind | undefined },
-): BodyScan["payloadGenerator"] {
+function payloadGeneratorFor(bodyText: string, kind: BodyKind): BodyScan["payloadGenerator"] {
   if (kind.isJson) {
     return new JsonResponseBodyPayloadGenerator(bodyText);
   }
@@ -971,7 +1005,7 @@ function noteCharset(
   const context = charsetLabel(hasEscapes, resolvedCtx);
   scan.extra.push({
     name: param.key,
-    matches,
+    matches: scan.asInResponse?.(matches) ?? matches,
     context,
     source: param.source,
     value: param.value,

@@ -178,6 +178,11 @@ function wireDecoded(value: string, form: ValueForm): string {
     : safeDecodeURIComponent(value);
 }
 
+/** The value as the server reads it off the request: a wire value URL-decoded. */
+export function serverTextOf(value: string, form: ValueForm): string {
+  return WIRE_FORMS.has(form) ? wireDecoded(value, form) : value;
+}
+
 function isTriedOn(codec: Codec, isWire: boolean): boolean {
   return !isWrapping(codec) && (isWire || codec.isWireLayer !== true);
 }
