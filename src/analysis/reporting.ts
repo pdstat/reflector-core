@@ -1,3 +1,4 @@
+import { isRefererParam } from "#analysis/delivery";
 import { UPSTREAM_GADGET } from "#analysis/gadgets";
 import { isContributedName } from "#core/contributed";
 import {
@@ -76,6 +77,7 @@ const UNDERSCORE_EJS_MARK = "underscore/ejs";
 const ANGULARJS_MARK = ", angularjs)";
 const KNOCKOUT_MARK = ", knockout)";
 const HOST_SUFFIX = "host-suffix" satisfies RedirectPosition;
+const HOST_POSITION = "host";
 
 export { prettyPrintContext as canonicalizeContext };
 
@@ -636,7 +638,7 @@ function urlControlAssessment(context: string): string {
     return "URL control";
   }
   const what = parenthesisedSuffix(context) ?? "URL";
-  if (parsed.position === "host") {
+  if (parsed.position === HOST_POSITION) {
     return (
       `Host control: the value sets the host of the ${what} URL; a decimal IP host ` +
       `(\`2130706433\` is 127.0.0.1) needs no \`.\``
@@ -1116,7 +1118,7 @@ function jsUriPayload(chars: string[]): string {
 
 function urlControlPayload(context: string): string | undefined {
   const parsed = parseUrlControlLabel(context);
-  if (parsed?.position === "host") {
+  if (parsed?.position === HOST_POSITION) {
     return parsed.sink === "script" ? `//2130706433/x.js` : `//2130706433/`;
   }
   return parsed?.position === "path" ? `../../` : undefined;
@@ -1715,7 +1717,7 @@ function assessmentQuote(param: AnalyzedReflectedParameter): string {
   const quoteParts = [assessment];
   const lead = param.probedAfterValue ?? "";
   if (shownPayload) {
-    quoteParts.push(`Test: \`${lead}${shownPayload}\``);
+    quoteParts.push(`Test: \`${lead}${isWholeUrl(param) ? "" : shownPayload}\``);
   }
   return `\n> ${quoteParts.join(". ")}\n`;
 }
@@ -1782,15 +1784,43 @@ function rawQueryCacheNote(
   );
 }
 
+function isUrlOnlyReferer(param: AnalyzedReflectedParameter): boolean {
+  const isReferer = isRefererParam({ key: param.name, source: param.source });
+  return isReferer && param.probedAfterValue !== undefined;
+}
+
+// Whether the attacker's page URL is the whole test: it sets the host by itself.
+function isWholeUrl(param: AnalyzedReflectedParameter): boolean {
+  return isUrlOnlyReferer(param) && parseUrlControlLabel(param.context)?.position === HOST_POSITION;
+}
+
+function prefixNote(param: AnalyzedReflectedParameter, prefix: string): string {
+  if (isUrlOnlyReferer(param)) {
+    return (
+      `> The server echoes the Referer only when it is a URL: use the URL of a page on the ` +
+      `attacker's site, sent in full with \`Referrer-Policy: unsafe-url\`.\n`
+    );
+  }
+  return (
+    `> The server reflects the value only when it starts as the original does: the probes ` +
+    `that confirmed it kept \`${prefix}\` in front, and so must a payload.\n`
+  );
+}
+
+function incompleteNote(param: AnalyzedReflectedParameter): string {
+  return param.incomplete === undefined
+    ? ""
+    : `> Scan incomplete: ${param.incomplete}. What is listed came back, but the severity, chars ` +
+        `and context may change: visit the page again to rescan it.\n`;
+}
+
 function exploitNotes(
   param: AnalyzedReflectedParameter,
   capabilities: TransportCapabilities,
 ): string {
-  let out = "";
+  let out = incompleteNote(param);
   if (param.probedAfterValue !== undefined) {
-    out +=
-      `> The server reflects the value only when it starts as the original does: the probes ` +
-      `that confirmed it kept \`${param.probedAfterValue}\` in front, and so must a payload.\n`;
+    out += prefixNote(param, param.probedAfterValue);
   }
   if (param.gadget === UPSTREAM_GADGET.headerSource) {
     out +=
@@ -1933,6 +1963,7 @@ function optionalData({
   cspBypassFor,
   serverDecodes,
   rawQueryCache,
+  incomplete,
   extra = {},
 }: AnalyzedReflectedParameter) {
   return {
@@ -1940,6 +1971,7 @@ function optionalData({
     ...(cspBypassFor ? { cspBypassFor } : {}),
     ...(serverDecodes ? { serverDecodes: serverDecodes.id } : {}),
     ...(rawQueryCache ? { rawQueryCache } : {}),
+    ...(incomplete !== undefined ? { incomplete: true } : {}),
     ...(Object.keys(extra).length > 0 ? { extra } : {}),
   };
 }

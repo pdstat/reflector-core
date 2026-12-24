@@ -1,7 +1,7 @@
 import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
 import { SOURCE, type AnalyzedReflectedParameter, type RequestParameter } from "#core/types";
 import { HEADER_SOURCE_ID } from "#utils/requestSources";
-import { isScanAborted, type ScanSdk, whenAborted } from "#core/scan";
+import { isScanAborted, type ScanSdk, unlessAborted, whenAborted } from "#core/scan";
 import { buildEndpoint } from "#utils/http";
 import { addPair } from "#utils/query";
 import { randomValue } from "#utils/text";
@@ -355,7 +355,7 @@ export async function checkCacheHeaders(
   whenAborted(sdk.scan, () => probed.delete(endpoint));
   const out: AnalyzedReflectedParameter[] = [];
   for (const group of CACHE_PROBE_GROUPS) {
-    const found = await discover(request, sdk, group);
+    const found = await unlessAborted(() => discover(request, sdk, group), undefined);
     if (!found) {
       continue;
     }

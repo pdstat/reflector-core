@@ -25,13 +25,14 @@ import {
   type RedirectSite,
   redirectShapes,
 } from "#analysis/redirectShapes";
-import { isScanAborted, type ScanSdk, whenAborted, isAborted } from "#core/scan";
+import { isScanAborted, type ScanSdk, unlessAborted, whenAborted, isAborted } from "#core/scan";
 import type { TransportCapabilities } from "#core/transport";
 import { buildEndpoint, pageSchemeOf } from "#utils/http";
 import { UNCONFIRMED_VALUE_CAP } from "#core/constants";
 import { contentTypeControl } from "#analysis/contentType";
 import { dispositionLabel, dispositionPosition } from "#analysis/responseHeaders";
 import { type CrlfResult, crlfLabel, runCrlfLadder } from "#analysis/crlf";
+import { isOriginParam } from "#analysis/delivery";
 import { randomValue } from "#utils/text";
 import { safeDecodeURIComponent } from "#utils/decode";
 import { PATH_SOURCE_ID } from "#utils/requestSources";
@@ -441,6 +442,10 @@ function recordHeaderOutcome(
   headerContexts: string[],
   confirmedAs?: RequestParameter,
 ): void {
+  // An aborted scan has not finished with the param: the next request tests it again.
+  if (isAborted(track.sdk.scan)) {
+    return;
+  }
   const tested = track.sdk.state.headerParams;
   track.probed.push(param);
   tested.addParam(track.endpoint, param);
@@ -715,9 +720,6 @@ async function proveLeadingSlash(
   const site = siteOf(request, sdk.capabilities);
   let isDecided = param.source !== SOURCE.Path || site.canSendDoubleSlashPath;
   for (const shape of leadingSlashShapes(param, canary, site)) {
-    if (isAborted(sdk.scan)) {
-      return ctx.plain;
-    }
     const probe = await sendRedirectShape(request, param, redirects, sdk, { shape, canary });
     if (redirectReach(probe, ctx)?.rank === SEVERITY_ORDER.high) {
       return { ...ctx.plain, redirectTest: probe.redirectTest };
@@ -739,18 +741,31 @@ async function probeHeaderValue(
   ctx: RedirectContext,
 ): Promise<HeaderProbe> {
   const probe = await confirmHeaderReflection(request, param, potential, sdk);
-  if (probe.failed || isAborted(sdk.scan)) {
+  if (probe.failed) {
     return probe;
   }
   if (!potential.some((header) => REDIRECT_HEADER.test(header))) {
     return probe;
   }
+  const further = { ...ctx, plain: probe };
+  return unlessAborted(() => followRedirect(request, param, potential, sdk, further), probe);
+}
+
+async function followRedirect(
+  request: HttpRequest,
+  param: RequestParameter,
+  potential: string[],
+  sdk: ScanSdk,
+  ctx: RedirectContext & { plain: HeaderProbe },
+): Promise<HeaderProbe> {
+  const { plain: probe } = ctx;
   const reach = redirectReach(probe, ctx);
   if (reach?.position === "full-url") {
-    return proveFullUrl(request, param, potential, sdk, { ...ctx, plain: probe });
+    return proveFullUrl(request, param, potential, sdk, ctx);
   }
   if (isLeadingSlashClaim(reach)) {
-    return proveLeadingSlash(request, param, potential, sdk, { ...ctx, plain: probe });
+    const unproven: HeaderProbe = { ...probe, redirectPosition: "path" };
+    return unlessAborted(() => proveLeadingSlash(request, param, potential, sdk, ctx), unproven);
   }
   if (isSettledReach(reach)) {
     return probe;
@@ -758,7 +773,7 @@ async function probeHeaderValue(
   sdk.hooks.log(
     `[Reflector++] "${param.key}" probing redirect targets (plain probe ${reachText(reach)})`,
   );
-  const best = await probeRedirectTarget(request, param, potential, sdk, { ...ctx, plain: probe });
+  const best = await probeRedirectTarget(request, param, potential, sdk, ctx);
   return mergedProbe(probe, best);
 }
 
@@ -793,6 +808,64 @@ function mergedProbe(probe: HeaderProbe, best: HeaderProbe): HeaderProbe {
   };
 }
 
+const NO_PROBE: HeaderProbe = {
+  confirmed: [],
+  allowedChars: [],
+  canary: "",
+  valueEnd: "",
+  probeHeaders: {},
+  failed: false,
+};
+
+// Whether the origin of a URL sent in the param comes back in Access-Control-Allow-Origin. The
+// canary is the URL's host, as an attacker's would be: a server that parses the value refuses
+// the plain probe, and one that lists its own sites refuses this one too.
+async function probeAllowedOrigin(
+  request: HttpRequest,
+  param: RequestParameter,
+  allowOrigin: string[],
+  sdk: ScanSdk,
+): Promise<HeaderProbe> {
+  const canary = `hdrcanary${randomValue(sdk.hooks, CANARY_LENGTH)}`;
+  const origin = `https://${canary}.invalid`;
+  const value = isOriginParam(param) ? origin : `${origin}/`;
+  const shape = { value, end: ".invalid", test: "" };
+  const probe = await sendRedirectShape(request, param, allowOrigin, sdk, { shape, canary });
+  return { ...probe, redirectTest: undefined };
+}
+
+// The plain and redirect probes in the headers that hold the value, then the origin alone where
+// Access-Control-Allow-Origin has not taken the value yet.
+async function probeCandidate(
+  request: HttpRequest,
+  param: RequestParameter,
+  candidate: HeaderCandidate,
+  sdk: ScanSdk,
+  ctx: RedirectContext,
+): Promise<HeaderProbe> {
+  const { potential, originHeaders } = candidate;
+  const probe = potential.length
+    ? await probeHeaderValue(request, param, potential, sdk, ctx)
+    : NO_PROBE;
+  const allowOrigin = [
+    ...originHeaders,
+    ...potential.filter((name) => name.toLowerCase() === ALLOW_ORIGIN_HEADER),
+  ].filter((name) => !probe.confirmed.includes(name));
+  if (probe.failed || isAborted(sdk.scan) || !allowOrigin.length) {
+    return probe;
+  }
+  const byOrigin = await unlessAborted(
+    () => probeAllowedOrigin(request, param, allowOrigin, sdk),
+    NO_PROBE,
+  );
+  if (!byOrigin.confirmed.length) {
+    return probe;
+  }
+  return probe.confirmed.length
+    ? { ...probe, confirmed: [...probe.confirmed, ...byOrigin.confirmed] }
+    : byOrigin;
+}
+
 type HeaderScan = {
   track: HeaderTracking;
   hdrs: Map<string, string[]>;
@@ -802,7 +875,10 @@ type HeaderScan = {
 
 type HeaderCandidate = {
   needles: string[];
+  // The headers that hold the value.
   potential: string[];
+  // Access-Control-Allow-Origin, where it holds only the origin of the value's URL.
+  originHeaders: string[];
   headerContexts: string[];
   kindKey: RequestParameter;
 };
@@ -842,6 +918,18 @@ function headersHoldingNeedles(joinedLower: Map<string, string>, needles: string
   return potential;
 }
 
+// A URL's scheme and host, where more follows them.
+const URL_ORIGIN = /^(https?:\/\/[^/?#\\@]+)[/?#]/i;
+
+// The Access-Control-Allow-Origin header that is the origin of a param's URL and no more: a
+// server can take it from any value that names a page, such as a Referer.
+function headersHoldingOrigin(joinedLower: Map<string, string>, value: string): string[] {
+  const origin = URL_ORIGIN.exec(value)?.[1]?.toLowerCase();
+  return [...joinedLower.entries()]
+    .filter(([name, joined]) => name.toLowerCase() === ALLOW_ORIGIN_HEADER && joined === origin)
+    .map(([name]) => name);
+}
+
 // The headers a param's value shows up in, unless the param is already tested or capped there.
 function headerCandidate(
   track: HeaderTracking,
@@ -853,10 +941,12 @@ function headerCandidate(
   }
   const needles = headerNeedles(param);
   const potential = headersHoldingNeedles(joinedLower, needles);
-  if (potential.length === 0) {
+  const originHeaders = headersHoldingOrigin(joinedLower, decodedNeedle(needles));
+  const holding = [...potential, ...originHeaders];
+  if (holding.length === 0) {
     return undefined;
   }
-  const headerContexts = potential.map((name) => name.toLowerCase());
+  const headerContexts = holding.map((name) => name.toLowerCase());
   const tested = track.sdk.state.headerParams;
   const kindKey = redirectKindKey(param, needles);
   if (
@@ -866,7 +956,7 @@ function headerCandidate(
   ) {
     return undefined;
   }
-  return { needles, potential, headerContexts, kindKey };
+  return { needles, potential, originHeaders, headerContexts, kindKey };
 }
 
 function findingBase(param: RequestParameter, confirmedHeaders: string[]) {
@@ -904,11 +994,15 @@ async function headerVerdict(
     (name) => name.toLowerCase() === ALLOW_ORIGIN_HEADER,
   );
   const corsExposure = isAcaoReflected
-    ? await provenExposure(
-        scan.track.sdk,
-        request,
-        response,
-        corsExposureOf(request, response, hdrs, probe.probeServed),
+    ? await unlessAborted(
+        () =>
+          provenExposure(
+            scan.track.sdk,
+            request,
+            response,
+            corsExposureOf(request, response, hdrs, probe.probeServed),
+          ),
+        undefined,
       )
     : undefined;
   const redirectPosition =
@@ -930,7 +1024,10 @@ async function headerVerdict(
     redirectPosition,
     corsExposure,
   });
-  const control = await headerControlOverride(scan, request, hit, severity);
+  const control = await unlessAborted(
+    () => headerControlOverride(scan, request, hit, severity),
+    undefined,
+  );
   if (control) {
     ({ label, severity } = control);
   }
@@ -1008,7 +1105,7 @@ async function confirmedHeaderFindings(
   const headerFinding = plainHeaderFinding(base, probe, verdict);
   // A line break that injects a header of its own (Extended probes, Q12).
   const split = scan.track.sdk.options.extendedProbes
-    ? await runCrlfLadder(scan.track.sdk, request, param)
+    ? await unlessAborted(() => runCrlfLadder(scan.track.sdk, request, param), undefined)
     : undefined;
   if (!split) {
     return [headerFinding];
@@ -1068,12 +1165,12 @@ async function probeParam(
   if (!candidate) {
     return undefined;
   }
-  const probe = await probeHeaderValue(request, param, candidate.potential, track.sdk, {
+  const probe = await probeCandidate(request, param, candidate, track.sdk, {
     needles: candidate.needles,
     hdrs,
     scheme,
   });
-  if (probe.failed || isAborted(track.sdk.scan)) {
+  if (probe.failed) {
     return undefined;
   }
   if (probe.confirmed.length === 0) {

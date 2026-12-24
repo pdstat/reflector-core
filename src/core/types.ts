@@ -195,6 +195,9 @@ export interface ReflectedParameter {
   variants?: Record<string, EncodingVariant[]>;
   // How many encoded forms made the server refuse the value outright.
   refusedForms?: number;
+  // Why the scan stopped before it finished with the param: more probes could change the
+  // severity, the chars or the context.
+  incomplete?: string;
   // The severity before a request-header value was capped to low (analysis/delivery.ts).
   uncapped?: SeverityTier;
   // What a reflected Access-Control-Allow-Origin lets the echoed origin read

@@ -42,7 +42,9 @@ const engine = createEngine({
 const result = await engine.scan({ request, response }, { shouldIncludeUnconfirmed: false });
 ```
 
-`result.status` is `complete`, with every reflection found, or `aborted`, with the reason.
+`result.status` is `complete`, with every reflection found, or `aborted`, with the reason and the
+reflections a probe had confirmed by then, each marked `incomplete`. The next request with the same
+params is scanned in full.
 
 `extensions` lists what the engine runs, `DEFAULT_EXTENSIONS` being its own. A contributed
 extension has an id `owner/name`; `createEngine` throws, listing every problem, on an id that is

@@ -77,6 +77,74 @@ describe("a value the page also holds by chance", () => {
     });
     expect(report).toContain("**Unconfirmed** · 1 reflection\n");
   });
+
+  test("in an XML document: the label is one of XML's own", async () => {
+    const { found } = await scanned("q=imagery", (query) =>
+      fakeResponse({
+        body: `<?xml version="1.0"?><r><a>imagery</a><b k="${escaped(valueOf(query, "q"))}"/></r>`,
+        headers: { "Content-Type": "application/xml" },
+      }),
+    );
+    expect(found.context).toBe('XML Attribute (")');
+  });
+
+  test("behind a filter that refuses every special char: labelled around a plain marker", async () => {
+    const { found, report } = await scanned("q=intern", (query) => {
+      const value = valueOf(query, "q");
+      if (/[^a-z0-9]/i.test(value)) {
+        return fakeResponse({ code: 403, body: "<title>Denied</title>" });
+      }
+      const link = '<a href="/growth-intern/">x</a>';
+      return fakePage(`${link}<script type="application/json">{"q":"${value}"}</script>`);
+    });
+    expect(found).toMatchObject({ context: "JSON Script Block (string)", confirmed: false });
+    expect(report).toContain("1 reflection\n");
+  });
+});
+
+describe("JSON in a script inside a <template>", () => {
+  function render(text: string): HttpResponse {
+    const json = `<script type="application/json">{"q":"${text}"}</script>`;
+    return fakePage(`<x-app><template shadowrootmode="open">${json}</template></x-app>`);
+  }
+
+  test("is labelled by the script, not the template", async () => {
+    const { found } = await scanned("q=rfxval142", (query) =>
+      render(JSON.stringify(valueOf(query, "q")).slice(1, -1).replace(/</g, "\\u003c")),
+    );
+    expect(found).toMatchObject({ context: "JSON Script Block (string)", severity: "info" });
+  });
+
+  test("is critical when </script> gets through: a shadow root's markup runs", async () => {
+    const { found } = await scanned("q=rfxval142", (query) =>
+      render(JSON.stringify(valueOf(query, "q")).slice(1, -1)),
+    );
+    expect(found).toMatchObject({ context: "JSON Script Block (string)", severity: "critical" });
+  });
+});
+
+describe("a redirect body with no content type", () => {
+  async function untyped(write: (value: string) => string) {
+    function render(query: string): HttpResponse {
+      const value = write(valueOf(query, "q"));
+      return fakeResponse({ code: 308, headers: { Location: "/new" }, body: `/new?q=${value}` });
+    }
+    const result = await scanWith(DEFAULT_EXTENSIONS, {
+      request: fakeRequest({ url: "https://shop.example/old?q=google1" }),
+      response: render("q=google1"),
+      transport: fakeTransport((spec: ProbeSpec) => render(spec.getQuery())),
+      shouldIncludeUnconfirmed: true,
+    });
+    return result.status === "complete" ? result.reflections : [];
+  }
+
+  test("is no HTML reflection when nothing gets through", async () => {
+    expect(await untyped(encodeURIComponent)).toEqual([]);
+  });
+
+  test("is still noted when markup gets through", async () => {
+    expect(await untyped((value) => value)).toMatchObject([{ confirmed: false, severity: "info" }]);
+  });
 });
 
 describe("a value echoed still percent-encoded", () => {

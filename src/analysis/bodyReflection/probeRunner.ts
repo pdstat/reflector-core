@@ -50,6 +50,7 @@ import {
   type LiteralSource,
 } from "#analysis/jsSink";
 import { cstiFinding, cstiSeverity } from "#analysis/csti";
+import { EVENT_STREAM, xmlLabel } from "#analysis/xmlSse";
 import { isRefererParam, refererDrops } from "#analysis/delivery";
 import {
   alternateInjection,
@@ -64,7 +65,7 @@ import { CHARSET_ESCAPES } from "#analysis/charsetMeta";
 import { getTags } from "#analysis/bodyReflection/context";
 import { resolveBestContext } from "#analysis/bodyReflection/contextResolution";
 import { Pacer } from "#utils/pacer";
-import { isScanAborted, type ScanSdk } from "#core/scan";
+import { isScanAborted, type ScanSdk, unlessAborted } from "#core/scan";
 
 const LESS_THAN = "<";
 const GREATER_THAN = ">";
@@ -83,6 +84,7 @@ const NESTED_STRING_TRAP = "NestedString";
 const LINE_COMMENT_TRAP = "LineComment";
 const SRCDOC_NESTED_ATTR_FLAG = "srcdocNestedAttr:";
 const ESCAPED_OUTCOME = "escaped";
+const SEALED_OUTCOME = "sealed";
 const JSON_IN_QUOTE = "jsonInQuote";
 const STYLE_ATTR_IN_QUOTE = "styleAttrInQuote";
 const ATTR_IN_DQUOTE = "attrInDQuote";
@@ -264,6 +266,7 @@ type ComboOutcome = "breakout" | "sealed" | "inconclusive";
 // "\"+quote bypasses the server's escaping (server escapes " to \" but not \, so
 // \" -> \\" = breakout). "sealed" means the markers reflected but stayed inside the
 // string; "inconclusive" (probe failed / markers absent) must not change the verdict.
+// An aborted scan sends nothing more, so there the "\" is unproven: "sealed".
 async function backslashQuoteCombo(
   sdk: ProbeSdk,
   request: HttpRequest,
@@ -287,7 +290,7 @@ async function backslashQuoteCombo(
     return comboVerdict(generator, body, pre, suf);
   } catch (error) {
     sdk.hooks.log(`[Reflector++] Combo probe error: ${String(error)}`);
-    return "inconclusive";
+    return isScanAborted(error) ? SEALED_OUTCOME : "inconclusive";
   }
 }
 
@@ -302,7 +305,7 @@ function comboVerdict(
   if (generator.isInScriptOutsideString(suf)) {
     return "breakout";
   }
-  return body.includes(pre) && body.includes(suf) ? "sealed" : "inconclusive";
+  return body.includes(pre) && body.includes(suf) ? SEALED_OUTCOME : "inconclusive";
 }
 
 type ScriptCloseForm = (typeof SCRIPT_CLOSE_FORMS)[number];
@@ -311,7 +314,8 @@ type ScriptCloseOutcome = "live" | "escaped" | "inconclusive" | ScriptCloseForm;
 // Sends "m0</script>m1</SCRIPT>m2</script >m3</script/>m4": the HTML parser ends a script on
 // each, and an escaper that matches only "</script>" misses the others. Returns 'live', the
 // first other form that got through, 'escaped', or 'inconclusive' when the probe fails or the
-// markers do not reflect at all (e.g. a WAF block), so it never downgrades a finding.
+// markers do not reflect at all (e.g. a WAF block), so it never downgrades a finding. An
+// aborted scan leaves the "<" unproven: 'escaped'.
 async function scriptCloseOutcome(
   sdk: ProbeSdk,
   request: HttpRequest,
@@ -346,7 +350,7 @@ async function scriptCloseOutcome(
     sdk.hooks.log(
       `[Reflector++] Script-close combo probe error for ${param.key}: ${String(error)}`,
     );
-    return "inconclusive";
+    return isScanAborted(error) ? ESCAPED_OUTCOME : "inconclusive";
   }
 }
 
@@ -482,6 +486,15 @@ const URL_SINK_CONTEXTS = [
   "metaRefresh",
 ];
 
+// The value that puts a marker's host in a URL. A server that takes a Referer only as a URL
+// needs the scheme, and the whole URL is the attacker's: no prefix goes in front.
+function hostProbeOf(param: RequestParameter, host: string): RequestParameter {
+  const { valuePrefix, ...bare } = param;
+  return valuePrefix !== undefined && isRefererParam(param)
+    ? { ...bare, value: `https://${host}` }
+    : { ...param, value: `//${host}` };
+}
+
 // Sends `//<marker>.invalid/?` once and returns the strongest URL control it shows in the
 // probe response (host beats subdomain/path, then the sink's tier). A send error, or a
 // marker that lands only in a query or fragment, gives undefined.
@@ -492,12 +505,8 @@ async function runUrlControlProbe(
 ): Promise<string | undefined> {
   const marker = randomValue(sdk.hooks, MARKER_LEN);
   const probeSpec = request.toSpec();
-  mutateParamValue(
-    probeSpec,
-    param,
-    encodeForSource(param, "//" + marker + URL_CONTROL_PROBE_SUFFIX),
-    sdk,
-  );
+  const hostProbe = hostProbeOf(param, marker + URL_CONTROL_PROBE_SUFFIX);
+  mutateParamValue(probeSpec, hostProbe, encodeForSource(param, hostProbe.value ?? ""), sdk);
   sdk.hooks.log(`[Reflector++] URL host probe for ${param.key}`);
   let body: string;
   try {
@@ -1615,7 +1624,7 @@ async function landedContext(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
-): Promise<{ label: string; context: string[] } | undefined> {
+): Promise<Landing | undefined> {
   const marker = randomValue(sdk.hooks, COUNT_MARKER_LEN);
   const spec = request.toSpec();
   mutateParamValue(spec, param, marker, sdk);
@@ -1632,20 +1641,31 @@ async function landedContext(
   return landedAt(sdk, probe, marker);
 }
 
+// Where a marker came back: the label, and the contexts the generator finds there.
+interface Landing {
+  label: string;
+  context: string[];
+}
+
 // The label and contexts the generator reads around `marker` in a probe response.
-function landedAt(
-  sdk: ProbeSdk,
-  probe: Exchange,
-  marker: string,
-): { label: string; context: string[] } | undefined {
+function landedAt(sdk: ProbeSdk, probe: Exchange, marker: string): Landing | undefined {
   const body = probe.response.getBody()?.toText() || "";
   const matches = findMatches(body, marker, true, sdk);
   if (matches.length === 0) {
     return undefined;
   }
   const info = detectorFor(probe).generate(sdk, marker);
-  const label = resolveBestContext(matches, body, getTags(body), info);
+  const label = labelIn(probe, info, () => resolveBestContext(matches, body, getTags(body), info));
   return { label, context: info.context };
+}
+
+// An XML document or an event stream has labels of its own; any other body is read as a page.
+function labelIn(probe: Exchange, info: { context: string[] }, pageLabel: () => string): string {
+  const contentType = probe.response.getHeader(CONTENT_TYPE_HEADER);
+  if (isXmlContentType(contentType)) {
+    return xmlLabel(info.context);
+  }
+  return isEventStream(contentType) ? EVENT_STREAM : pageLabel();
 }
 
 function landedOnlyElsewhere(state: ProbeState): boolean {
@@ -1707,6 +1727,20 @@ async function relocate(
     await analyseProbe(reader, markers, settled.probe);
   }
   return relocated;
+}
+
+// As relocate. Where the scan is aborted first, chars that came back only outside the chosen
+// context prove nothing about it.
+async function relocated(
+  target: ProbeTarget,
+  contextInfo: ProbeContextInfo,
+  probed: { state: ProbeState; batches: SentBatch[]; readout: BatchReadout },
+): Promise<ProbeContextInfo> {
+  const found = await unlessAborted(() => relocate(target, contextInfo, probed), undefined);
+  if (!found && landedOnlyElsewhere(probed.state)) {
+    probed.state.confirmed = false;
+  }
+  return found ?? contextInfo;
 }
 
 // The label of an attribute breakout the chosen context does not take (a sealed script
@@ -1776,6 +1810,7 @@ async function bisectBlocked(
   run.sdk.hooks.log(
     `[Reflector++] ${run.param.key}: a request was refused; splitting it to find what passes`,
   );
+  adoptLanding(run, landedAt(run.sdk, settled.probe, plain.pre));
   let pending = blocked.filter((group) => group.length > 1);
   refused.push(...blocked.filter((group) => group.length === 1).flat());
   while (pending.length) {
@@ -1799,6 +1834,19 @@ async function bisectBlocked(
     }
   }
   return { live, refused };
+}
+
+// When every request so far was refused, the label is the baseline's guess: takes the one
+// around the plain marker instead.
+function adoptLanding(run: ProbeRun, landed: Landing | undefined): void {
+  if (run.state.reflected || !landed || landed.label === run.state.bestContext) {
+    return;
+  }
+  run.sdk.hooks.log(
+    `[Reflector++] ${run.param.key} lands in ${landed.label}, not in ${run.state.bestContext}`,
+  );
+  run.state.bestContext = landed.label;
+  run.contextInfo = { ...run.contextInfo, context: landed.context, isReread: true };
 }
 
 // The chars that free a value the generator flagged as trapped: a JS string's delimiter, a
@@ -2107,7 +2155,7 @@ async function checkBackslashCombo(
       variants[enclosingQuote] = [{ form, via: BACKSLASH_QUOTE_VIA, layer: "server" }];
       await checkLineBreak(target, verdict);
     }
-    if (outcome === "sealed") {
+    if (outcome === SEALED_OUTCOME) {
       successfulChars.delete("\\");
     }
     target.sdk.hooks.log(
@@ -2251,6 +2299,12 @@ function escalateVerdict(verdict: Verdict, liveElsewhere: Map<string, Set<string
   }
 }
 
+// A follow-up probe that adds to the verdict, which stands as it is when the scan is aborted
+// under it. One that could disprove a char counts the char as disproven instead.
+function followUp(step: () => Promise<void>): Promise<void> {
+  return unlessAborted(step, undefined);
+}
+
 export async function runProbes(
   sdk: ProbeSdk,
   request: HttpRequest,
@@ -2272,15 +2326,12 @@ export async function runProbes(
   const orderedPayload = orderPayloadBreakoutFirst(contextInfo.payload);
   const batches = buildBatches(sdk, request, param, orderedPayload);
   const readout = await readBatches(target, contextInfo, state, batches);
-  contextInfo = await relocate(target, contextInfo, {
-    state,
-    batches,
-    readout,
-  });
+  contextInfo = await relocated(target, contextInfo, { state, batches, readout });
   const run = { ...target, contextInfo, state };
   const { successfulChars, liveElsewhere } = state;
   if (readout.blocked.length) {
     await bisectBlocked(run, readout.blocked);
+    ({ contextInfo } = run);
   }
   state.bestContext = scriptStringLabel(state.bestContext, batches[0], readout.firstProbe);
   const wasCharsetEscapeLive = takeCharsetEscapes(state, orderedPayload);
@@ -2293,25 +2344,27 @@ export async function runProbes(
     chars: successfulChars,
   };
   const { reflected: wasReflected } = state;
-  await checkBackslashCombo(target, verdict, variants);
-  await checkScriptClose(target, verdict, variants);
+  await followUp(() => checkBackslashCombo(target, verdict, variants));
+  await followUp(() => checkScriptClose(target, verdict, variants));
   const ctxArr = contextInfo.context;
   verdict.bestContext = styleUrlLabel(ctxArr, verdict.bestContext, state);
   dropSealedJsonChars(ctxArr, verdict);
   narrowJsContext(ctxArr, verdict);
   dropRefererChars(param, verdict, liveElsewhere);
   escalateVerdict(verdict, liveElsewhere);
-  await checkTagOpen(target, verdict);
+  await followUp(() => checkTagOpen(target, verdict));
   const urlHost = passiveUrlHost(param, contextInfo, readout.firstProbe, firstMarkerOf(batches));
   const scheme: Verdict & { urlHost: typeof urlHost; schemeForms?: EncodingVariant[] } = {
     ...verdict,
     urlHost,
   };
-  await applySchemeLadder(sdk, request, param, ctxArr, scheme);
-  await applyUrlControl(sdk, request, param, ctxArr, scheme);
-  await applyJsSink(sdk, request, param, ctxArr, scheme);
-  await applyCsti(sdk, request, param, ctxArr, scheme);
-  const jsTrap = await applyJsTrap(sdk, request, param, ctxArr, scheme);
+  for (const apply of [applySchemeLadder, applyUrlControl, applyJsSink, applyCsti]) {
+    await followUp(() => apply(sdk, request, param, ctxArr, scheme));
+  }
+  const jsTrap = await unlessAborted(
+    () => applyJsTrap(sdk, request, param, ctxArr, scheme),
+    undefined,
+  );
   return probeResult({
     reflected: wasReflected,
     successfulChars,

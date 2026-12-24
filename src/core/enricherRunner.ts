@@ -3,7 +3,7 @@ import { recordExtensionError } from "#core/checkRunner";
 import type { Enricher, EnricherContext, GadgetRule, SeverityRule } from "#core/enricher";
 import { optionsOf, stateOf, type Configurable } from "#core/extensionSettings";
 import type { Exchange } from "#core/http";
-import type { ScanSdk } from "#core/scan";
+import { isScanAborted, type ScanSdk } from "#core/scan";
 import { isContributedName } from "#core/contributed";
 import { isGadgetType, isSeverityTier, reflectionProblem } from "#core/reflectionProblems";
 import {
@@ -150,7 +150,9 @@ export async function runEnrichers(
     try {
       current = await enriched(enricher, current, contextFor(run, enricher));
     } catch (error) {
-      recordExtensionError(run.sdk, enricher.id, "enrich", error);
+      if (!isScanAborted(error)) {
+        recordExtensionError(run.sdk, enricher.id, "enrich", error);
+      }
     }
   }
   return current;

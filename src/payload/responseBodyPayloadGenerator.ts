@@ -149,7 +149,6 @@ const TAG = {
   SET: "SET",
   STYLE: "STYLE",
   SVG: "SVG",
-  TEMPLATE: "TEMPLATE",
   USE: "USE",
 } as const;
 
@@ -2822,7 +2821,7 @@ class ResponseBodyPayloadGenerator {
    *
    * Detection Strategy (ordered for determinism & minimal probe inflation):
    *  1. DOM Walk (document order) – For each node we attempt mutually exclusive specialized handlers:
-   *     a. handleElementStructural: SCRIPT / STYLE / TEMPLATE containers where the reflected value
+   *     a. handleElementStructural: SCRIPT / STYLE containers where the reflected value
    *        is inside raw text. Determines scripting vs style contexts & whether inside quotes.
    *     b. handleTextNode: Plain text nodes outside script/style map to 'html'. If nested in <template>,
    *        we classify as 'templateHtml'.
@@ -3101,20 +3100,16 @@ class ResponseBodyPayloadGenerator {
     if (tag === "SCRIPT") {
       return this.handleScriptText({ text, reflectedValue, payloadSet, contextSet }, node, sdk);
     }
-    if (tag === "STYLE") {
-      return this.handleStyleText(text, reflectedValue, payloadSet, contextSet);
-    }
-    contextSet.add("templateHtml");
-    this.addHtmlProbes(payloadSet);
-    return true;
+    return this.handleStyleText(text, reflectedValue, payloadSet, contextSet);
   }
 
-  private static containerTagOf(node: unknown): "SCRIPT" | "STYLE" | "TEMPLATE" | undefined {
+  // A <template> is no container here: its text, scripts and styles are nodes of their own.
+  private static containerTagOf(node: unknown): "SCRIPT" | "STYLE" | undefined {
     if (!isElementNode(node)) {
       return undefined;
     }
     const tag = (node.rawTagName || "").toUpperCase();
-    return tag === TAG.SCRIPT || tag === TAG.STYLE || tag === TAG.TEMPLATE ? tag : undefined;
+    return tag === TAG.SCRIPT || tag === TAG.STYLE ? tag : undefined;
   }
 
   private handleScriptText(hit: ScriptHit, node: HTMLElement, sdk: HookSdk): boolean {

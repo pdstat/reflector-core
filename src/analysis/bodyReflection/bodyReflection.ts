@@ -8,8 +8,9 @@ import {
   type RequestParameter,
   type UrlSink,
 } from "#core/types";
-import { type ScanSdk, whenAborted, isAborted } from "#core/scan";
-import { findBaselineMatches, type BaselineMatch } from "#utils/text";
+import { type ScanSdk, unlessAborted, whenAborted, isAborted } from "#core/scan";
+import { findBaselineMatches, randomValue, type BaselineMatch } from "#utils/text";
+import { isRefererParam } from "#analysis/delivery";
 import {
   buildEndpoint,
   isEventStream,
@@ -64,6 +65,7 @@ type ReflectedParameter = AnalyzedReflectedParameter;
 // are excluded; JSON string contexts are handled inside runProbes.
 // Chars of page text kept each side of the echoed value in an evidence line.
 const EVIDENCE_RADIUS = 40;
+const LESS_THAN = "<";
 const REDIRECT_CODES_START = 300;
 const REDIRECT_CODES_END = 400;
 
@@ -117,6 +119,8 @@ interface BodyScan {
   scriptLike: boolean;
   logUnconfirmed: boolean;
   reflectedOut: RequestParameter[];
+  // Whether the response declares a content type.
+  hasType: boolean;
   // An HTML page with no declared charset: ISO-2022-JP escapes join each batch (Q13).
   noCharset: boolean;
   // Whether a victim's browser can load the response as a page, the only place it guesses a
@@ -281,6 +285,7 @@ export async function checkBodyParams(
     payloadGenerator,
     endpoint,
     baselineCode: response.getCode(),
+    hasType: contentTypeBase !== undefined,
     isJsResponse,
     structured,
     scriptLike: isJsResponse || isJsonResponse,
@@ -294,7 +299,9 @@ export async function checkBodyParams(
     extra: [],
   };
   // Params probe concurrently; the probe limiter caps how many requests are in flight.
-  const results = await Promise.all(params.map((param) => checkParameter(scan, param)));
+  const results = await Promise.all(
+    params.map((param) => unlessAborted(() => checkParameter(scan, param), undefined)),
+  );
   const found = results.filter((result): result is ReflectedParameter => result !== undefined);
   return [...found.map((reflected) => withMetaBody(reflected, reflectedOut)), ...scan.extra];
 }
@@ -556,7 +563,8 @@ async function pathCountProbe(
     );
     return { result, isFalse: true };
   }
-  return { result, isFalse: false };
+  // Aborted before it was counted: nothing says the copies are not the page's own words.
+  return { result, isFalse: !result && isAborted(sdk.scan) };
 }
 
 function gradeOutcome(outcome: ProbeOutcome): Graded {
@@ -647,7 +655,9 @@ async function reportedFinding(
 ): Promise<ReflectedParameter | undefined> {
   if (graded.grade.isConfirmed) {
     const isNameOnly = graded.allowedChars.every((char) => CALLBACK_NAME_CHARS.has(char));
-    const callback = isNameOnly ? await callbackFinding(outcome) : undefined;
+    const callback = isNameOnly
+      ? await unlessAborted(() => callbackFinding(outcome), undefined)
+      : undefined;
     return callback ?? confirmedFinding(outcome, graded);
   }
   return (
@@ -668,13 +678,11 @@ async function confirmedFinding(
   const markerCount = await markerCountOf(outcome);
   const reflectionCount =
     markerCount !== undefined && markerCount !== baseline.matches.length ? markerCount : undefined;
-  // An aborted scan creates no finding, so it must not dedupe the param either.
-  if (isAborted(scan.sdk.scan)) {
-    return undefined;
+  // Reflection confirmed here: dedupe this param by name from now on, so later values are not
+  // re-probed now that a finding exists for it. An aborted scan has not finished with it.
+  if (!isAborted(scan.sdk.scan)) {
+    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
   }
-  // Reflection confirmed here: dedupe this param by name from now on, so
-  // later values are not re-probed now that a finding exists for it.
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
   return {
     name: outcome.param.key,
     matches: baseline.matches,
@@ -766,13 +774,24 @@ async function callbackFinding(outcome: ProbeOutcome): Promise<ReflectedParamete
   return jsonpFinding(outcome.param, baseline.matches, callback.dot);
 }
 
+// A redirect whose body has no type and no tag, and takes none: text a browser neither shows
+// nor reads as HTML.
+function isUntypedRedirectText({ scan, run }: ProbeOutcome): boolean {
+  const isUntypedRedirect = isRedirectCode(scan.baselineCode) && !scan.hasType;
+  return isUntypedRedirect && scan.tags.length === 0 && !run.probes.literalChars?.has(LESS_THAN);
+}
+
+function isRedirectCode(code: number): boolean {
+  return code >= REDIRECT_CODES_START && code < REDIRECT_CODES_END;
+}
+
 async function unconfirmedFinding(
   outcome: ProbeOutcome,
   graded: Graded,
 ): Promise<ReflectedParameter | undefined> {
   const { scan, baseline, run } = outcome;
   noteUnconfirmed(scan, outcome.param, outcome.analysis.reflectedIn, run.probes.batchFailed);
-  if (!scan.logUnconfirmed || !run.probes.reflected) {
+  if (!scan.logUnconfirmed || !run.probes.reflected || isUntypedRedirectText(outcome)) {
     return undefined;
   }
   scan.sdk.hooks.log(
@@ -798,8 +817,10 @@ async function unconfirmedFinding(
 }
 
 // Sources where no value can be kept in front of the probe: the added name or raw query has no
-// value of its own, and a request header already carries its prefix when it needs one.
+// value of its own, and a victim's browser sends no header an attacker chose but a Referer.
 const UNPREFIXABLE: ReadonlySet<string> = new Set(["Header", "ParamName", "RawUrl"]);
+// The page an attacker sends a victim from, as the report names it.
+const ATTACKER_PAGE = "https://evil.com/";
 const PLUS_FORM: ValueForm = "plus";
 const PERCENT_FORM: ValueForm = "percent";
 
@@ -812,6 +833,23 @@ function valueText(param: RequestParameter): string {
   }
   const isEncoded = param.form === PERCENT_FORM || param.source === SOURCE.Path;
   return isEncoded ? safeDecodeURIComponent(value) : value;
+}
+
+// What a second round of probes keeps in front of each, and how the report names it. A Referer
+// is the URL of the attacker's page, never the one this request carried: a server that takes
+// only its own site's pages has to refuse it.
+function retryPrefix(
+  param: RequestParameter,
+  sdk: ScanSdk,
+): { prefix: string; shown: string } | undefined {
+  if (param.valuePrefix) {
+    return undefined;
+  }
+  if (isRefererParam(param)) {
+    return { prefix: `https://${randomValue(sdk.hooks)}.invalid/`, shown: ATTACKER_PAGE };
+  }
+  const own = valueText(param);
+  return UNPREFIXABLE.has(param.source) ? undefined : { prefix: own, shown: own };
 }
 
 // A server that takes only values of its own shape (an email, a GUID, a search that must still
@@ -828,23 +866,21 @@ async function probeOrRetry(
   const { sdk, request } = scan;
   const probed = { ...contextInfo, baselineCount };
   const probes = await runProbes(sdk, request, param, probed, bestContext);
-  const shouldRetry =
-    roundWantsRetry(scan, probes, baselineCount) &&
-    !UNPREFIXABLE.has(param.source) &&
-    !param.valuePrefix &&
-    !isAborted(sdk.scan);
-  if (!shouldRetry) {
+  const retry =
+    roundWantsRetry(scan, probes, baselineCount) && !isAborted(sdk.scan)
+      ? retryPrefix(param, sdk)
+      : undefined;
+  if (!retry) {
     return { probes, param };
   }
   sdk.hooks.log(
-    `[Reflector++] Probing "${param.key}" again after its value ` +
+    `[Reflector++] Probing "${param.key}" again after ${retry.prefix} ` +
       `(${probes.reflected ? "fewer copies came back" : "no marker came back"})`,
   );
-  const after = valueText(param);
-  const prefixed = { ...param, valuePrefix: after };
+  const prefixed = { ...param, valuePrefix: retry.prefix };
   const again = await runProbes(sdk, request, prefixed, probed, bestContext);
   return rankOf(scan, again) < rankOf(scan, probes)
-    ? { probes: again, param: prefixed, after }
+    ? { probes: again, param: prefixed, after: retry.shown }
     : { probes, param };
 }
 
@@ -1019,11 +1055,7 @@ function correctedSeverity(
   severity: ReturnType<typeof classifySeverity>,
 ): ReturnType<typeof classifySeverity> {
   const { isNonRenderedBody, baselineCode } = scan;
-  if (
-    (isNonRenderedBody ||
-      (baselineCode >= REDIRECT_CODES_START && baselineCode < REDIRECT_CODES_END)) &&
-    severity !== "info"
-  ) {
+  if ((isNonRenderedBody || isRedirectCode(baselineCode)) && severity !== "info") {
     return "low";
   }
   const isInertTemplate = isTemplateElement(resolvedCtx) && !hasScriptTagEscape(allowedChars);
