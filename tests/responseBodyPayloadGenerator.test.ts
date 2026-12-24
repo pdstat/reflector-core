@@ -1799,3 +1799,27 @@ describe("detect() — a backslash or empty payload is reported in its first mat
     expect(res).toEqual(expected.map((context) => ({ char: payload, context })));
   });
 });
+
+describe("startsInUnquotedAttr", () => {
+  function starts(body: string): boolean {
+    return new ResponseBodyPayloadGenerator(body).startsInUnquotedAttr("MARK");
+  }
+
+  test.each([
+    "<a title=MARK>x</a>",
+    "<a title=aMARK>x</a>",
+    `<p>MARK</p><a title="MARK">x</a><a title=MARK>x</a>`,
+  ])("%s: yes", (body) => {
+    expect(starts(body)).toBe(true);
+  });
+
+  test.each([
+    "<p>title=MARK</p>",
+    `<a title="MARK">x</a>`,
+    `<a title="=MARK" MARK>x</a>`,
+    "<!-- <a title=MARK> -->",
+    "<a title=mark>x</a>",
+  ])("%s: no", (body) => {
+    expect(starts(body)).toBe(false);
+  });
+});
