@@ -1,4 +1,9 @@
-import { SOURCE, type AnalyzedReflectedParameter, SEVERITY_ORDER } from "#core/types";
+import {
+  SOURCE,
+  type AnalyzedReflectedParameter,
+  type RequestParameter,
+  SEVERITY_ORDER,
+} from "#core/types";
 import { SCHEME_VARIANTS } from "#utils/scheme";
 import { CONTEXT, toCanonical } from "#analysis/contextMap";
 import { classifySeverity } from "#analysis/scoring";
@@ -29,6 +34,11 @@ const REFERER_HEADER = "referer";
 
 export function isRefererParam(param: { key?: string; source?: string | undefined }): boolean {
   return param.source === SOURCE.Header && /^header:referer$/i.test(param.key ?? "");
+}
+
+/** Whether the param is the Origin header, which holds an origin with no path. */
+export function isOriginParam(param: RequestParameter): boolean {
+  return param.source === SOURCE.Header && /^header:origin$/i.test(param.key);
 }
 
 function requestHeaderName(param: AnalyzedReflectedParameter): string | undefined {
