@@ -3562,7 +3562,7 @@ class ResponseBodyPayloadGenerator {
   private static addMetaRefreshContext(hit: AttrHit): boolean {
     const { payloadSet, contextSet } = hit;
     const httpEquiv = (hit.el.getAttribute(ATTR.HTTP_EQUIV) || "").toLowerCase();
-    if (!(httpEquiv === HTTP_EQUIV_REFRESH && /url\s*=/.test(hit.decoded))) {
+    if (!(httpEquiv === HTTP_EQUIV_REFRESH && /url\s*=/i.test(hit.decoded))) {
       return false;
     }
     contextSet.add("metaRefresh");

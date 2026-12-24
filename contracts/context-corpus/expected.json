@@ -352,6 +352,17 @@
       "expected": "attributeInQuote"
     },
     {
+      "name": "meta refresh with an upper-case url",
+      "type": "html",
+      "body": "<meta http-equiv=\"refresh\" content=\"0;URL=FUZZ_pAr1tY7q\">",
+      "index": 42,
+      "labels": [
+        "metaRefresh",
+        "attrInDQuote"
+      ],
+      "expected": "attributeInQuote"
+    },
+    {
       "name": "title then href of one link",
       "type": "html",
       "body": "<a title=\"FUZZ_pAr1tY7q\" href=\"FUZZ_pAr1tY7q\">x</a>",

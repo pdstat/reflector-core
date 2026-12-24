@@ -33,6 +33,7 @@
   {"name": "style code", "type": "html", "body": "<style>a { color: {{M}}; }</style>"},
   {"name": "style string", "type": "html", "body": "<style>a::after { content: \"{{M}}\"; }</style>"},
   {"name": "attribute double-quoted", "type": "html", "body": "<div class=\"a {{M}}\">x</div>"},
+  {"name": "meta refresh with an upper-case url", "type": "html", "body": "<meta http-equiv=\"refresh\" content=\"0;URL={{M}}\">"},
   {"name": "title then href of one link", "type": "html", "body": "<a title=\"{{M}}\" href=\"{{M}}\">x</a>"},
   {"name": "value then handler of one input", "type": "html", "body": "<input value=\"{{M}}\" onfocus=\"track('{{M}}')\">"},
   {"name": "href query then handler of one link", "type": "html", "body": "<a href=\"/s?q={{M}}\" onclick=\"track('{{M}}')\">x</a>"},
