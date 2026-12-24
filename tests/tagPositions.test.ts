@@ -1,4 +1,4 @@
-import { TagPositions, isJsSpace } from "#payload/tagPositions";
+import { TagPositions, isJsSpace, lowerInPlace } from "#payload/tagPositions";
 
 const RAW_TEXT = ["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes"];
 
@@ -313,16 +313,85 @@ describe("TagPositions.markupAt", () => {
     ["<?xml M?>", "bogusComment"],
     ["<title><scriptM>", "title"],
     ["<textarea>a M</textarea>", "textarea"],
+    ["<title/>M", "title"],
+    ["<svg/><style/>M", "style"],
+    ["<svg></svg><style/>M", "style"],
+    ["<svg><math></math></svg><style/>M", "style"],
+    ["<svg-icon><style/>M", "style"],
+    ["<svg><style>M</style></svg>", "style"],
+    ["\u0130<TITLE>M", "title"],
   ])("%s is in a %s", (body, kind) => {
     expect(markupOf(body)).toBe(kind);
   });
 
-  test.each(["<p>M</p>", "<!--a-->M", "<a href=M>", "</aM>", "<title>x</title>M"])(
-    "%s is in no markup",
-    (body) => {
-      expect(markupOf(body)).toBeUndefined();
-    },
-  );
+  test.each([
+    "<p>M</p>",
+    "<!--a-->M",
+    "<a href=M>",
+    "</aM>",
+    "<title>x</title>M",
+    "<title-bar>M",
+    "<svg><title/>M",
+    "<svg><g></g><style/>M",
+    "<math a='b'><style />M",
+    "<svg><svg></svg><style/>M",
+    "\u0130<title>x</title>M",
+  ])("%s is in no markup", (body) => {
+    expect(markupOf(body)).toBeUndefined();
+  });
+});
+
+describe("TagPositions.isInNoscript", () => {
+  function isIn(body: string): boolean {
+    return new TagPositions(body).isInNoscript(body.indexOf("M"));
+  }
+
+  test.each([
+    "<noscript>M</noscript>",
+    "<NOSCRIPT class=a><p>M",
+    "<noscript>a</noscript><noscript>M</noscript>",
+    "<noscript><!-- M --></noscript>",
+    "<noscript><noscript>M</noscript>",
+  ])("%s: yes", (body) => {
+    expect(isIn(body)).toBe(true);
+  });
+
+  test.each([
+    "M<noscript>a</noscript>",
+    "<noscript>a</noscript>M",
+    "<noscript>a</noscript >M",
+    "<noscript><noscript>a</noscript>M</noscript>",
+    "<noscript-x>M",
+    "<a title='<noscript>'>M",
+    "<script>'<noscript>'</script>M",
+    "<!--<noscript>-->M",
+    "</noscript>M",
+  ])("%s: no", (body) => {
+    expect(isIn(body)).toBe(false);
+  });
+});
+
+describe("TagPositions.isAfterPlaintext", () => {
+  function isAfter(body: string): boolean {
+    return new TagPositions(body).isAfterPlaintext(body.indexOf("M"));
+  }
+
+  test.each(["<plaintext>M", "<PLAINTEXT a>x</plaintext>M"])("%s: yes", (body) => {
+    expect(isAfter(body)).toBe(true);
+  });
+
+  test.each(["M<plaintext>", "<plaintext-x>M", "<a b='<plaintext>'>M", "M"])("%s: no", (body) => {
+    expect(isAfter(body)).toBe(false);
+  });
+});
+
+describe("lowerInPlace", () => {
+  test.each([
+    ["<A B>\u00C9", "<a b>\u00e9"],
+    ["\u0130 <TITLE>", "\u0130 <title>"],
+  ])("%j keeps its length", (text, lower) => {
+    expect(lowerInPlace(text)).toBe(lower);
+  });
 });
 
 describe("TagPositions.valueQuoteAt", () => {
