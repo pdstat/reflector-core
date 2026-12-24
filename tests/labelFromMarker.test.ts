@@ -100,6 +100,30 @@ describe("JSON in a script inside a <template>", () => {
   });
 });
 
+describe("a redirect body with no content type", () => {
+  async function untyped(write: (value: string) => string) {
+    function render(query: string): HttpResponse {
+      const value = write(valueOf(query, "q"));
+      return fakeResponse({ code: 308, headers: { Location: "/new" }, body: `/new?q=${value}` });
+    }
+    const result = await scanWith(DEFAULT_EXTENSIONS, {
+      request: fakeRequest({ url: "https://shop.example/old?q=google1" }),
+      response: render("q=google1"),
+      transport: fakeTransport((spec: ProbeSpec) => render(spec.getQuery())),
+      shouldIncludeUnconfirmed: true,
+    });
+    return result.status === "complete" ? result.reflections : [];
+  }
+
+  test("is no HTML reflection when nothing gets through", async () => {
+    expect(await untyped(encodeURIComponent)).toEqual([]);
+  });
+
+  test("is still noted when markup gets through", async () => {
+    expect(await untyped((value) => value)).toMatchObject([{ confirmed: false, severity: "info" }]);
+  });
+});
+
 describe("a value echoed still percent-encoded", () => {
   test("in a script string that feeds location: labelled as when sent plain", async () => {
     function render(query: string): HttpResponse {

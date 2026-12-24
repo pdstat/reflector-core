@@ -65,6 +65,7 @@ type ReflectedParameter = AnalyzedReflectedParameter;
 // are excluded; JSON string contexts are handled inside runProbes.
 // Chars of page text kept each side of the echoed value in an evidence line.
 const EVIDENCE_RADIUS = 40;
+const LESS_THAN = "<";
 const REDIRECT_CODES_START = 300;
 const REDIRECT_CODES_END = 400;
 
@@ -118,6 +119,8 @@ interface BodyScan {
   scriptLike: boolean;
   logUnconfirmed: boolean;
   reflectedOut: RequestParameter[];
+  // Whether the response declares a content type.
+  hasType: boolean;
   // An HTML page with no declared charset: ISO-2022-JP escapes join each batch (Q13).
   noCharset: boolean;
   // Whether a victim's browser can load the response as a page, the only place it guesses a
@@ -282,6 +285,7 @@ export async function checkBodyParams(
     payloadGenerator,
     endpoint,
     baselineCode: response.getCode(),
+    hasType: contentTypeBase !== undefined,
     isJsResponse,
     structured,
     scriptLike: isJsResponse || isJsonResponse,
@@ -767,13 +771,24 @@ async function callbackFinding(outcome: ProbeOutcome): Promise<ReflectedParamete
   return jsonpFinding(outcome.param, baseline.matches, callback.dot);
 }
 
+// A redirect whose body has no type and no tag, and takes none: text a browser neither shows
+// nor reads as HTML.
+function isUntypedRedirectText({ scan, run }: ProbeOutcome): boolean {
+  const isUntypedRedirect = isRedirectCode(scan.baselineCode) && !scan.hasType;
+  return isUntypedRedirect && scan.tags.length === 0 && !run.probes.literalChars?.has(LESS_THAN);
+}
+
+function isRedirectCode(code: number): boolean {
+  return code >= REDIRECT_CODES_START && code < REDIRECT_CODES_END;
+}
+
 async function unconfirmedFinding(
   outcome: ProbeOutcome,
   graded: Graded,
 ): Promise<ReflectedParameter | undefined> {
   const { scan, baseline, run } = outcome;
   noteUnconfirmed(scan, outcome.param, outcome.analysis.reflectedIn, run.probes.batchFailed);
-  if (!scan.logUnconfirmed || !run.probes.reflected) {
+  if (!scan.logUnconfirmed || !run.probes.reflected || isUntypedRedirectText(outcome)) {
     return undefined;
   }
   scan.sdk.hooks.log(
@@ -1037,11 +1052,7 @@ function correctedSeverity(
   severity: ReturnType<typeof classifySeverity>,
 ): ReturnType<typeof classifySeverity> {
   const { isNonRenderedBody, baselineCode } = scan;
-  if (
-    (isNonRenderedBody ||
-      (baselineCode >= REDIRECT_CODES_START && baselineCode < REDIRECT_CODES_END)) &&
-    severity !== "info"
-  ) {
+  if ((isNonRenderedBody || isRedirectCode(baselineCode)) && severity !== "info") {
     return "low";
   }
   const isInertTemplate = isTemplateElement(resolvedCtx) && !hasScriptTagEscape(allowedChars);
