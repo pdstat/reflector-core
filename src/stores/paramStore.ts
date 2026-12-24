@@ -8,9 +8,9 @@ import { TESTED_VALUE_WINDOW, UNCONFIRMED_VALUE_CAP } from "#core/constants";
  * - Values are deduped individually (the most recent TESTED_VALUE_WINDOW per param), so a
  *   new value is tested even after a benign one -- e.g. `money` does not reflect but
  *   `money'` reflects inside a SQL error page. Another param can move a value to new contexts.
- * - A param confirmed at high severity or above is deduped by name, one confirmed below that
- *   only in the contexts of its finding.
- * - A param that reflected without confirming for UNCONFIRMED_VALUE_CAP distinct values in
+ * - A param confirmed at high severity or above is deduped by name, in a header also below
+ *   that, for the headers of the finding.
+ * - A param that reflected with no such finding for UNCONFIRMED_VALUE_CAP distinct values in
  *   the same set of contexts is capped: new values landing in those contexts are not
  *   probed (rotating tokens, nonces). A value reflecting in a new context still is.
  */
@@ -99,7 +99,7 @@ export class TestedParamStore {
   }
 
   /**
-   * Records a value whose probes completed without confirming a reflection.
+   * Records a value whose probes completed without a finding that dedupes the param.
    *
    * Returns:
    *   true when this value is the one that reaches the cap, so the caller can log it once.

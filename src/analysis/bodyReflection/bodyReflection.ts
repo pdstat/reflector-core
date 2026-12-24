@@ -747,15 +747,18 @@ async function confirmedFinding(
   return found;
 }
 
-// Keeps later values of a confirmed param from being probed again: anywhere on the endpoint
-// from high severity up, below it only in the contexts the finding is for.
+// Keeps later values of a confirmed param from being probed again: at once from high severity
+// up. Below it the value counts towards the cap, as another page of the endpoint can put the
+// same context there unescaped (text escaped on one view, raw on the next).
 function noteConfirmed(
   { scan, param, analysis }: ProbeOutcome,
   { severity }: ReflectedParameter,
 ): void {
-  const contexts =
-    SEVERITY_ORDER[severity] <= SEVERITY_ORDER.high ? undefined : analysis.reflectedIn;
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, param, contexts);
+  if (SEVERITY_ORDER[severity] <= SEVERITY_ORDER.high) {
+    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, param);
+    return;
+  }
+  countTowardsCap(scan, param, analysis.reflectedIn);
 }
 
 // What the probes learnt beyond the chars: forms that got through, forms refused, a JS trap,
@@ -1072,13 +1075,16 @@ function noteUnconfirmed(
   reflectedIn: string[],
   hasBatchFailed: boolean,
 ): void {
-  if (hasBatchFailed || isAborted(scan.sdk.scan)) {
-    return;
+  if (!hasBatchFailed && !isAborted(scan.sdk.scan)) {
+    countTowardsCap(scan, param, reflectedIn);
   }
+}
+
+function countTowardsCap(scan: BodyScan, param: RequestParameter, reflectedIn: string[]): void {
   if (scan.sdk.state.bodyParams.recordUnconfirmed(scan.endpoint, param, reflectedIn)) {
     scan.sdk.hooks.log(
       `[Reflector++] "${param.key}" on ${scan.endpoint} capped after ` +
-        `${String(UNCONFIRMED_VALUE_CAP)} unconfirmed values in {${reflectedIn.join(", ")}}; ` +
+        `${String(UNCONFIRMED_VALUE_CAP)} values without a high finding in {${reflectedIn.join(", ")}}; ` +
         `not probing new values there until reload`,
     );
   }

@@ -80,6 +80,7 @@ describe("an unescaped view after another view of the same param", () => {
   test.each([
     ["a low finding, new value", "view=gadget&q=hello1234", "view=raw&q=world1234"],
     ["a low finding, same value", "view=gadget&q=hello1234", "view=raw&q=hello1234"],
+    ["escaped text, new value", "view=safe&q=hello1234", "view=raw&q=world1234"],
     ["no reflection, same value", "view=none&q=hello1234", "view=raw&q=hello1234"],
     ["a header finding, same value", "view=header&q=hello1234", "view=raw&q=hello1234"],
   ])("%s: is found", async (_name, first, second) => {
@@ -95,10 +96,11 @@ describe("what is not probed again", () => {
     expect(again).toEqual({ sent: 0, labels: [] });
   });
 
-  test("a new value in the contexts of a low finding", async () => {
-    const [first, second] = await visits("view=gadget&q=hello1234", "view=gadget&q=world1234");
-    expect(first?.labels).toHaveLength(1);
-    expect(second).toEqual({ sent: 0, labels: [] });
+  test("a new value in the contexts of a low finding, once the cap is reached", async () => {
+    const values = ["one11234", "two21234", "three1234", "four1234"];
+    const all = await visits(...values.map((value) => `view=gadget&q=${value}`));
+    expect(all.map(({ labels }) => labels.length)).toEqual([1, 1, 1, 0]);
+    expect(all.at(-1)?.sent).toBe(0);
   });
 
   test("a seen value in contexts it was tested in, beside a new param", async () => {
