@@ -7,9 +7,9 @@ import { TESTED_VALUE_WINDOW, UNCONFIRMED_VALUE_CAP } from "#core/constants";
  * Identity is (endpoint, key, source, method, status code). Within it:
  * - Values are deduped individually (the most recent TESTED_VALUE_WINDOW per param), so a
  *   new value is tested even after a benign one -- e.g. `money` does not reflect but
- *   `money'` reflects inside a SQL error page. Another param can move a value to new contexts.
- * - A param confirmed at high severity or above is deduped by name, in a header also below
- *   that, for the headers of the finding.
+ *   `money'` reflects inside a SQL error page.
+ * - A param confirmed at high severity or above is deduped by name. One confirmed below that
+ *   in a header is deduped only for the headers of its finding.
  * - A param that reflected with no such finding for UNCONFIRMED_VALUE_CAP distinct values in
  *   the same set of contexts is capped: new values landing in those contexts are not
  *   probed (rotating tokens, nonces). A value reflecting in a new context still is.
