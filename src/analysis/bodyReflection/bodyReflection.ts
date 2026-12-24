@@ -9,7 +9,8 @@ import {
   type UrlSink,
 } from "#core/types";
 import { type ScanSdk, whenAborted, isAborted } from "#core/scan";
-import { findBaselineMatches, type BaselineMatch } from "#utils/text";
+import { findBaselineMatches, randomValue, type BaselineMatch } from "#utils/text";
+import { isRefererParam } from "#analysis/delivery";
 import {
   buildEndpoint,
   isEventStream,
@@ -798,8 +799,10 @@ async function unconfirmedFinding(
 }
 
 // Sources where no value can be kept in front of the probe: the added name or raw query has no
-// value of its own, and a request header already carries its prefix when it needs one.
+// value of its own, and a victim's browser sends no header an attacker chose but a Referer.
 const UNPREFIXABLE: ReadonlySet<string> = new Set(["Header", "ParamName", "RawUrl"]);
+// The page an attacker sends a victim from, as the report names it.
+const ATTACKER_PAGE = "https://evil.com/";
 const PLUS_FORM: ValueForm = "plus";
 const PERCENT_FORM: ValueForm = "percent";
 
@@ -812,6 +815,23 @@ function valueText(param: RequestParameter): string {
   }
   const isEncoded = param.form === PERCENT_FORM || param.source === SOURCE.Path;
   return isEncoded ? safeDecodeURIComponent(value) : value;
+}
+
+// What a second round of probes keeps in front of each, and how the report names it. A Referer
+// is the URL of the attacker's page, never the one this request carried: a server that takes
+// only its own site's pages has to refuse it.
+function retryPrefix(
+  param: RequestParameter,
+  sdk: ScanSdk,
+): { prefix: string; shown: string } | undefined {
+  if (param.valuePrefix) {
+    return undefined;
+  }
+  if (isRefererParam(param)) {
+    return { prefix: `https://${randomValue(sdk.hooks)}.invalid/`, shown: ATTACKER_PAGE };
+  }
+  const own = valueText(param);
+  return UNPREFIXABLE.has(param.source) ? undefined : { prefix: own, shown: own };
 }
 
 // A server that takes only values of its own shape (an email, a GUID, a search that must still
@@ -828,23 +848,21 @@ async function probeOrRetry(
   const { sdk, request } = scan;
   const probed = { ...contextInfo, baselineCount };
   const probes = await runProbes(sdk, request, param, probed, bestContext);
-  const shouldRetry =
-    roundWantsRetry(scan, probes, baselineCount) &&
-    !UNPREFIXABLE.has(param.source) &&
-    !param.valuePrefix &&
-    !isAborted(sdk.scan);
-  if (!shouldRetry) {
+  const retry =
+    roundWantsRetry(scan, probes, baselineCount) && !isAborted(sdk.scan)
+      ? retryPrefix(param, sdk)
+      : undefined;
+  if (!retry) {
     return { probes, param };
   }
   sdk.hooks.log(
-    `[Reflector++] Probing "${param.key}" again after its value ` +
+    `[Reflector++] Probing "${param.key}" again after ${retry.prefix} ` +
       `(${probes.reflected ? "fewer copies came back" : "no marker came back"})`,
   );
-  const after = valueText(param);
-  const prefixed = { ...param, valuePrefix: after };
+  const prefixed = { ...param, valuePrefix: retry.prefix };
   const again = await runProbes(sdk, request, prefixed, probed, bestContext);
   return rankOf(scan, again) < rankOf(scan, probes)
-    ? { probes: again, param: prefixed, after }
+    ? { probes: again, param: prefixed, after: retry.shown }
     : { probes, param };
 }
 

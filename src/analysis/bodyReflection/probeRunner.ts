@@ -482,6 +482,15 @@ const URL_SINK_CONTEXTS = [
   "metaRefresh",
 ];
 
+// The value that puts a marker's host in a URL. A server that takes a Referer only as a URL
+// needs the scheme, and the whole URL is the attacker's: no prefix goes in front.
+function hostProbeOf(param: RequestParameter, host: string): RequestParameter {
+  const { valuePrefix, ...bare } = param;
+  return valuePrefix !== undefined && isRefererParam(param)
+    ? { ...bare, value: `https://${host}` }
+    : { ...param, value: `//${host}` };
+}
+
 // Sends `//<marker>.invalid/?` once and returns the strongest URL control it shows in the
 // probe response (host beats subdomain/path, then the sink's tier). A send error, or a
 // marker that lands only in a query or fragment, gives undefined.
@@ -492,12 +501,8 @@ async function runUrlControlProbe(
 ): Promise<string | undefined> {
   const marker = randomValue(sdk.hooks, MARKER_LEN);
   const probeSpec = request.toSpec();
-  mutateParamValue(
-    probeSpec,
-    param,
-    encodeForSource(param, "//" + marker + URL_CONTROL_PROBE_SUFFIX),
-    sdk,
-  );
+  const hostProbe = hostProbeOf(param, marker + URL_CONTROL_PROBE_SUFFIX);
+  mutateParamValue(probeSpec, hostProbe, encodeForSource(param, hostProbe.value ?? ""), sdk);
   sdk.hooks.log(`[Reflector++] URL host probe for ${param.key}`);
   let body: string;
   try {

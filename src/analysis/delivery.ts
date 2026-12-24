@@ -27,7 +27,7 @@ export function refererDrops(char: string): boolean {
 const ORIGIN_HEADER = "origin";
 const REFERER_HEADER = "referer";
 
-export function isRefererParam(param: { key?: string; source?: string }): boolean {
+export function isRefererParam(param: { key?: string; source?: string | undefined }): boolean {
   return param.source === SOURCE.Header && /^header:referer$/i.test(param.key ?? "");
 }
 
