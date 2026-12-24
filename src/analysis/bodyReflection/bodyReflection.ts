@@ -54,6 +54,8 @@ import {
 } from "#analysis/charsetMeta";
 import { SEVERITY_ORDER } from "#core/types";
 
+// The "contexts" of a value that is looked for only in its encoded forms.
+const ENCODED_ONLY = ["encoded-only"];
 const JSON_MIME = "application/json";
 const SEMICOLON = ";";
 
@@ -362,17 +364,31 @@ async function checkParameter(
   await sdk.hooks.yieldToHost();
   const baseline = findBaselineMatches(bodyText, param.value, param.form, sdk.codecs, sdk);
   if (baseline.matches.length === 0) {
-    // An encoded echo matters where the browser decodes it (HTML); in a script or JSON
-    // response it is only the value passed along, usually in another URL.
-    if (!scan.scriptLike) {
-      detectEncodedOnly(sdk, scan.input, { ...param, value: param.value }, bodyText);
-    }
+    checkEncodedOnly(scan, { ...param, value: param.value });
     return undefined; // strict: no literal echo
   }
   // Probe markers are lowercase: where the server upper-cases the value, read probes folded.
   const probing = isUpperCased(baseline) ? { ...scan, sdk: withLowerCasedProbes(scan.sdk) } : scan;
   const found = await probeReflection(probing, param, baseline);
   return found && baseline.decodedBy ? { ...found, serverDecodes: baseline.decodedBy } : found;
+}
+
+// An encoded echo matters where the browser decodes it (HTML); in a script or JSON response it
+// is only the value passed along, usually in another URL.
+function checkEncodedOnly(scan: BodyScan, param: RequestParameter & { value: string }): void {
+  const isTested = scan.sdk.state.bodyParams.testedIn(scan.endpoint, param, ENCODED_ONLY);
+  if (scan.scriptLike || isTested) {
+    return;
+  }
+  noteTested(scan, param, ENCODED_ONLY);
+  detectEncodedOnly(scan.sdk, scan.input, param, scan.bodyText);
+}
+
+// An aborted scan has released its params already: the next request tests them again.
+function noteTested({ sdk, endpoint }: BodyScan, param: RequestParameter, contexts: string[]) {
+  if (!isAborted(sdk.scan)) {
+    sdk.state.bodyParams.addParam(endpoint, param, contexts);
+  }
 }
 
 type StructuredKind = NonNullable<BodyScan["structured"]>;
@@ -467,6 +483,7 @@ async function probeReflection(
   if (scan.sdk.state.bodyParams.capped(scan.endpoint, param, analysis.reflectedIn)) {
     return undefined;
   }
+  noteTested(scan, param, analysis.reflectedIn);
   const run = await probeOrRetry(
     scan,
     param,
@@ -618,7 +635,7 @@ async function overridingFindingOf(
     ? metaOverride(outcome, graded, metaAt)
     : await attributeOverride(outcome, graded);
   if (override) {
-    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
+    noteConfirmed(outcome, override);
   }
   return override;
 }
@@ -678,12 +695,7 @@ async function confirmedFinding(
   const markerCount = await markerCountOf(outcome);
   const reflectionCount =
     markerCount !== undefined && markerCount !== baseline.matches.length ? markerCount : undefined;
-  // Reflection confirmed here: dedupe this param by name from now on, so later values are not
-  // re-probed now that a finding exists for it. An aborted scan has not finished with it.
-  if (!isAborted(scan.sdk.scan)) {
-    scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
-  }
-  return {
+  const found: ReflectedParameter = {
     name: outcome.param.key,
     matches: baseline.matches,
     ...(reflectionCount !== undefined ? { reflectionCount } : {}),
@@ -698,6 +710,22 @@ async function confirmedFinding(
     ...unverifiedJwt(outcome.param),
     ...probeDetails(outcome.run),
   };
+  // An aborted scan has not finished with the param.
+  if (!isAborted(scan.sdk.scan)) {
+    noteConfirmed(outcome, found);
+  }
+  return found;
+}
+
+// Keeps later values of a confirmed param from being probed again: anywhere on the endpoint
+// from high severity up, below it only in the contexts the finding is for.
+function noteConfirmed(
+  { scan, param, analysis }: ProbeOutcome,
+  { severity }: ReflectedParameter,
+): void {
+  const contexts =
+    SEVERITY_ORDER[severity] <= SEVERITY_ORDER.high ? undefined : analysis.reflectedIn;
+  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, param, contexts);
 }
 
 // What the probes learnt beyond the chars: forms that got through, forms refused, a JS trap,
@@ -743,8 +771,7 @@ function unverifiedJwtFinding(
   if (!outcome.run.probes.reflected || !isJwt || isAborted(scan.sdk.scan)) {
     return undefined;
   }
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
-  return {
+  const found: ReflectedParameter = {
     name: outcome.param.key,
     matches: baseline.matches,
     context: graded.resolvedCtx,
@@ -754,6 +781,8 @@ function unverifiedJwtFinding(
     severity: "low",
     ...unverifiedJwt(outcome.param),
   };
+  noteConfirmed(outcome, found);
+  return found;
 }
 
 // A callback name with no char that ends it: one dotted probe tells whether it is ours (Q20).
@@ -770,8 +799,9 @@ async function callbackFinding(outcome: ProbeOutcome): Promise<ReflectedParamete
   if (!callback || isAborted(sdk.scan)) {
     return undefined;
   }
-  scan.sdk.state.bodyParams.markConfirmed(scan.endpoint, outcome.param);
-  return jsonpFinding(outcome.param, baseline.matches, callback.dot);
+  const found = jsonpFinding(outcome.param, baseline.matches, callback.dot);
+  noteConfirmed(outcome, found);
+  return found;
 }
 
 // A redirect whose body has no type and no tag, and takes none: text a browser neither shows

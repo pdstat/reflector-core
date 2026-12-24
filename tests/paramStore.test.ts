@@ -165,6 +165,34 @@ describe("unconfirmed-value cap", () => {
     expect(store.capped(ENDPOINT, makeParam({ key: "tok" }), ["anything"])).toBe(true);
   });
 
+  test("a param confirmed in one set of contexts is still probed in others", () => {
+    const store = state.bodyParams;
+    const param = makeParam({ key: "tok", value: "a" });
+    store.markConfirmed(ENDPOINT, param, ["b", "a"]);
+    store.markConfirmed(ENDPOINT, param, ["c"]);
+    const later = makeParam({ key: "tok", value: "later" });
+    expect(store.isConfirmed(ENDPOINT, later)).toBe(false);
+    expect(store.paramTested(ENDPOINT, later)).toBe(false);
+    expect(store.capped(ENDPOINT, later, ["a", "b"])).toBe(true);
+    expect(store.capped(ENDPOINT, later, ["c"])).toBe(true);
+    expect(store.capped(ENDPOINT, later, ["a"])).toBe(false);
+    store.release(ENDPOINT, [param]);
+    expect(store.capped(ENDPOINT, later, ["a", "b"])).toBe(false);
+  });
+
+  test("a value is tested once per set of contexts", () => {
+    const store = state.bodyParams;
+    const param = makeParam({ key: "tok", value: "a" });
+    store.addParam(ENDPOINT, param);
+    expect(store.testedIn(ENDPOINT, param, ["html"])).toBe(false);
+    store.addParam(ENDPOINT, param, ["html"]);
+    expect(store.testedIn(ENDPOINT, param, ["html"])).toBe(true);
+    expect(store.testedIn(ENDPOINT, param, ["js"])).toBe(false);
+    expect(store.testedIn(ENDPOINT, makeParam({ key: "tok", value: "b" }), ["html"])).toBe(false);
+    store.release(ENDPOINT, [param]);
+    expect(store.testedIn(ENDPOINT, param, ["html"])).toBe(false);
+  });
+
   test("release un-counts the released values", () => {
     const store = state.bodyParams;
     fill(["html"]);

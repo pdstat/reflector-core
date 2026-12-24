@@ -7,15 +7,19 @@ import { TESTED_VALUE_WINDOW, UNCONFIRMED_VALUE_CAP } from "#core/constants";
  * Identity is (endpoint, key, source, method, status code). Within it:
  * - Values are deduped individually (the most recent TESTED_VALUE_WINDOW per param), so a
  *   new value is tested even after a benign one -- e.g. `money` does not reflect but
- *   `money'` reflects inside a SQL error page.
- * - A confirmed param is deduped by name: a finding already exists for it.
+ *   `money'` reflects inside a SQL error page. Another param can move a value to new contexts.
+ * - A param confirmed at high severity or above is deduped by name, one confirmed below that
+ *   only in the contexts of its finding.
  * - A param that reflected without confirming for UNCONFIRMED_VALUE_CAP distinct values in
  *   the same set of contexts is capped: new values landing in those contexts are not
  *   probed (rotating tokens, nonces). A value reflecting in a new context still is.
  */
 export class TestedParamStore {
-  private values = new Map<string, Set<string>>();
+  // nameKey -> value -> keys of the context sets it was tested in
+  private values = new Map<string, Map<string, Set<string>>>();
   private confirmed = new Set<string>();
+  // nameKey -> keys of the context sets it was confirmed in
+  private confirmedIn = new Map<string, Set<string>>();
   // nameKey -> context-set key -> values that reflected there without confirming
   private unconfirmed = new Map<string, Map<string, Set<string>>>();
 
@@ -37,31 +41,60 @@ export class TestedParamStore {
     return this.values.get(name)?.has(candidate.value ?? "") ?? false;
   }
 
-  addParam(endpoint: string, param: TrackedParam): void {
+  /** Records the param's value as seen, and as tested in `contexts` when they are given. */
+  addParam(endpoint: string, param: TrackedParam, contexts?: string[]): void {
     const name = this.nameKey(endpoint, param);
+    const value = param.value ?? "";
     let seen = this.values.get(name);
     if (!seen) {
-      seen = new Set();
+      seen = new Map();
       this.values.set(name, seen);
     }
-    seen.add(param.value ?? "");
+    const testedIn = seen.get(value) ?? new Set();
+    seen.set(value, testedIn);
+    if (contexts) {
+      testedIn.add(TestedParamStore.contextKey(contexts));
+    }
     if (seen.size > TESTED_VALUE_WINDOW) {
-      const oldest = seen.values().next().value as string;
+      const oldest = seen.keys().next().value as string;
       seen.delete(oldest);
     }
   }
 
-  markConfirmed(endpoint: string, param: TrackedParam): void {
-    this.confirmed.add(this.nameKey(endpoint, param));
+  /** Dedupes the param by name, or only where it reflects in `contexts` when they are given. */
+  markConfirmed(endpoint: string, param: TrackedParam, contexts?: string[]): void {
+    const name = this.nameKey(endpoint, param);
+    if (!contexts) {
+      this.confirmed.add(name);
+      return;
+    }
+    const confirmedIn = this.confirmedIn.get(name) ?? new Set();
+    this.confirmedIn.set(name, confirmedIn.add(TestedParamStore.contextKey(contexts)));
   }
 
-  /** True when the param is confirmed, or capped for this exact set of contexts. */
-  capped(endpoint: string, param: TrackedParam, contexts: string[]): boolean {
+  /** True when the param is confirmed by name, whatever its value and contexts. */
+  isConfirmed(endpoint: string, param: TrackedParam): boolean {
+    return this.confirmed.has(this.nameKey(endpoint, param));
+  }
+
+  /** True when the param is confirmed, or this value tested, in this exact set of contexts. */
+  testedIn(endpoint: string, param: TrackedParam, contexts: string[]): boolean {
     const name = this.nameKey(endpoint, param);
-    if (this.confirmed.has(name)) {
+    const ctx = TestedParamStore.contextKey(contexts);
+    if (this.confirmed.has(name) || this.confirmedIn.get(name)?.has(ctx)) {
       return true;
     }
-    const values = this.unconfirmed.get(name)?.get(TestedParamStore.contextKey(contexts));
+    const testedIn = this.values.get(name)?.get(param.value ?? "");
+    return testedIn?.has(ctx) ?? false;
+  }
+
+  /** True when the param is tested in, or capped for, this exact set of contexts. */
+  capped(endpoint: string, param: TrackedParam, contexts: string[]): boolean {
+    if (this.testedIn(endpoint, param, contexts)) {
+      return true;
+    }
+    const byContext = this.unconfirmed.get(this.nameKey(endpoint, param));
+    const values = byContext?.get(TestedParamStore.contextKey(contexts));
     return (values?.size ?? 0) >= UNCONFIRMED_VALUE_CAP;
   }
 
@@ -101,6 +134,7 @@ export class TestedParamStore {
       const value = param.value ?? "";
       this.forgetSeenValue(name, value);
       this.confirmed.delete(name);
+      this.confirmedIn.delete(name);
       this.forgetUnconfirmedValue(name, value);
     }
   }
