@@ -403,11 +403,13 @@ async function probeEscapedCopies(
 // An encoded echo matters where the browser decodes it (HTML); in a script or JSON response it
 // is only the value passed along, usually in another URL.
 function checkEncodedOnly(scan: BodyScan, param: RequestParameter & { value: string }): void {
-  const isTested = scan.sdk.state.bodyParams.testedIn(scan.endpoint, param, ENCODED_ONLY);
+  // Once a value, whatever it is sent with: nothing is probed, so no other visit adds to it.
+  const value = { ...param, visit: undefined };
+  const isTested = scan.sdk.state.bodyParams.testedIn(scan.endpoint, value, ENCODED_ONLY);
   if (scan.scriptLike || isTested) {
     return;
   }
-  noteTested(scan, param, ENCODED_ONLY);
+  noteTested(scan, value, ENCODED_ONLY);
   detectEncodedOnly(scan.sdk, scan.input, param, scan.bodyText);
 }
 
@@ -1084,7 +1086,7 @@ function countTowardsCap(scan: BodyScan, param: RequestParameter, reflectedIn: s
   if (scan.sdk.state.bodyParams.recordUnconfirmed(scan.endpoint, param, reflectedIn)) {
     scan.sdk.hooks.log(
       `[Reflector++] "${param.key}" on ${scan.endpoint} capped after ` +
-        `${String(UNCONFIRMED_VALUE_CAP)} values without a high finding in {${reflectedIn.join(", ")}}; ` +
+        `${String(UNCONFIRMED_VALUE_CAP)} probed visits without a high finding in {${reflectedIn.join(", ")}}; ` +
         `not probing new values there until reload`,
     );
   }

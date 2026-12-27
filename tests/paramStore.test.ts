@@ -14,6 +14,7 @@ function makeParam(over: Partial<TrackedParam> = {}): TrackedParam {
     source: over.source ?? "URL",
     method: over.method ?? "GET",
     code: over.code ?? 200,
+    visit: over.visit,
   };
 }
 
@@ -193,6 +194,22 @@ describe("unconfirmed-value cap", () => {
     expect(store.testedIn(ENDPOINT, param, ["html"])).toBe(false);
   });
 
+  test("a value is tested once per visit, and each visit counts towards the cap", () => {
+    const store = state.bodyParams;
+    const visits = ["view=a", "view=b", "view=c", "view=d"].map((values) =>
+      makeParam({ key: "tok", value: "same", visit: store.visit(ENDPOINT, values).visit }),
+    );
+    for (const param of visits.slice(0, UNCONFIRMED_VALUE_CAP)) {
+      expect(store.capped(ENDPOINT, param, ["html"])).toBe(false);
+      store.addParam(ENDPOINT, param, ["html"]);
+      store.recordUnconfirmed(ENDPOINT, param, ["html"]);
+      expect(store.testedIn(ENDPOINT, param, ["html"])).toBe(true);
+    }
+    expect(store.capped(ENDPOINT, visits.at(-1) as TrackedParam, ["html"])).toBe(true);
+    store.release(ENDPOINT, visits.slice(0, 1));
+    expect(store.capped(ENDPOINT, visits.at(-1) as TrackedParam, ["html"])).toBe(false);
+  });
+
   test("release un-counts the released values", () => {
     const store = state.bodyParams;
     fill(["html"]);
@@ -207,5 +224,22 @@ describe("unconfirmed-value cap", () => {
     expect(state.headerParams.paramTested(ENDPOINT, makeParam({ key: "tok", value: "t0" }))).toBe(
       false,
     );
+  });
+});
+
+describe("visits", () => {
+  test("a set of values keeps its number on its endpoint, up to the window", () => {
+    const store = createEngineState(testLimits).bodyParams;
+    const { visit, isNew } = store.visit(ENDPOINT, "view=a");
+    expect(isNew).toBe(true);
+    expect(store.visit(ENDPOINT, "view=a")).toEqual({ visit, isNew: false });
+    const others = [store.visit(ENDPOINT, "view=b"), store.visit("other", "view=a")];
+    expect(others.map((other) => other.isNew)).toEqual([true, true]);
+    expect(new Set([visit, ...others.map((other) => other.visit)]).size).toBe(3);
+    for (let i = 0; i < TESTED_VALUE_WINDOW; i++) {
+      store.visit(ENDPOINT, `step=${String(i)}`);
+    }
+    expect(store.visit(ENDPOINT, "view=a").isNew).toBe(true);
+    expect(store.visit(ENDPOINT, `step=${String(TESTED_VALUE_WINDOW - 1)}`).isNew).toBe(false);
   });
 });
