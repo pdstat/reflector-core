@@ -433,14 +433,17 @@ async function headerControlOverride(
 
 type HeaderTracking = { sdk: ScanSdk; endpoint: string; probed: RequestParameter[] };
 
-// Marks a completed header probe: the value is tested, and either `confirmedAs` is confirmed
-// (the param, deduped by name, or its redirectKindKey) or the param is counted towards its
-// unconfirmed-value cap for these headers.
+// What a confirmed header probe dedupes: the param, or its redirectKindKey, by name from high
+// severity up and in the headers it was found in below it.
+type HeaderConfirmation = { confirmedAs: RequestParameter; severity: SeverityTier };
+
+// Marks a completed header probe: the value is tested in these headers, and either the
+// confirmation is recorded or the param is counted towards its unconfirmed-value cap for them.
 function recordHeaderOutcome(
   track: HeaderTracking,
   param: RequestParameter,
   headerContexts: string[],
-  confirmedAs?: RequestParameter,
+  confirmation?: HeaderConfirmation,
 ): void {
   // An aborted scan has not finished with the param: the next request tests it again.
   if (isAborted(track.sdk.scan)) {
@@ -448,18 +451,33 @@ function recordHeaderOutcome(
   }
   const tested = track.sdk.state.headerParams;
   track.probed.push(param);
-  tested.addParam(track.endpoint, param);
-  if (confirmedAs) {
-    if (confirmedAs !== param) {
-      track.probed.push(confirmedAs);
-    }
-    tested.markConfirmed(track.endpoint, confirmedAs);
+  for (const header of headerContexts) {
+    tested.addParam(track.endpoint, param, [header]);
+  }
+  if (confirmation) {
+    track.probed.push(confirmation.confirmedAs);
+    markHeaderConfirmed(track, headerContexts, confirmation);
   } else if (tested.recordUnconfirmed(track.endpoint, param, headerContexts)) {
     track.sdk.hooks.log(
       `[Reflector++] "${param.key}" on ${track.endpoint} capped after ` +
         `${String(UNCONFIRMED_VALUE_CAP)} unconfirmed values in headers {${headerContexts.join(", ")}}; ` +
         `not probing new values there until reload`,
     );
+  }
+}
+
+function markHeaderConfirmed(
+  { sdk, endpoint }: HeaderTracking,
+  headerContexts: string[],
+  { confirmedAs, severity }: HeaderConfirmation,
+): void {
+  const tested = sdk.state.headerParams;
+  if (SEVERITY_ORDER[severity] <= SEVERITY_ORDER.high) {
+    tested.markConfirmed(endpoint, confirmedAs);
+    return;
+  }
+  for (const header of headerContexts) {
+    tested.markConfirmed(endpoint, confirmedAs, [header]);
   }
 }
 
@@ -949,11 +967,13 @@ function headerCandidate(
   const headerContexts = holding.map((name) => name.toLowerCase());
   const tested = track.sdk.state.headerParams;
   const kindKey = redirectKindKey(param, needles);
-  if (
-    tested.paramTested(track.endpoint, param) ||
-    tested.paramTested(track.endpoint, kindKey) ||
-    tested.capped(track.endpoint, param, headerContexts)
-  ) {
+  // Headers are probed apart: the value is worth probing once any of them is new to it.
+  const isTested = headerContexts.every(
+    (header) =>
+      tested.testedIn(track.endpoint, param, [header]) ||
+      tested.testedIn(track.endpoint, kindKey, [header]),
+  );
+  if (isTested || tested.capped(track.endpoint, param, headerContexts)) {
     return undefined;
   }
   return { needles, potential, originHeaders, headerContexts, kindKey };
@@ -1096,12 +1116,10 @@ async function confirmedHeaderFindings(
   const { param, candidate, probe } = hit;
   const base = findingBase(param, probe.confirmed);
   const verdict = await headerVerdict(scan, request, response, hit);
-  recordHeaderOutcome(
-    scan.track,
-    param,
-    candidate.headerContexts,
-    verdict.isLowRedirect ? candidate.kindKey : param,
-  );
+  recordHeaderOutcome(scan.track, param, candidate.headerContexts, {
+    confirmedAs: verdict.isLowRedirect ? candidate.kindKey : param,
+    severity: verdict.severity,
+  });
   const headerFinding = plainHeaderFinding(base, probe, verdict);
   // A line break that injects a header of its own (Extended probes, Q12).
   const split = scan.track.sdk.options.extendedProbes

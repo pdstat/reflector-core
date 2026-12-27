@@ -5,6 +5,7 @@ import type { RequestParameter } from "#core/types";
 import { randomValue, computeKeywordCounts } from "#utils/text";
 import { buildEndpoint, bodyScannable, type ContentTypeOptions } from "#utils/http";
 import type { StateSdk } from "#core/state";
+import { isAmbiguousValue } from "#utils/params";
 import { mutateParamValue } from "#utils/query";
 import { KEY_WORDS } from "#core/constants";
 import { isScanAborted } from "#core/scan";
@@ -193,7 +194,7 @@ export async function modifyAmbiguousParameters(
   const own: OwnBaseline[] = [];
   const ambIdx: number[] = [];
   params.forEach((param, i) => {
-    if ((param.value || "").length <= 2) {
+    if (isAmbiguousValue(param.value)) {
       ambIdx.push(i);
     }
   });

@@ -4,7 +4,7 @@ import { NodeType, parse } from "node-html-parser";
 import type { HookSdk } from "#core/hooks";
 import type { PageLibraries, TemplateHit, UrlSink } from "#core/types";
 import { urlSchemeIsJavascript } from "#utils/scheme";
-import { isJsSpace, TagPositions, type TagPosition } from "#payload/tagPositions";
+import { isJsSpace, lowerInPlace, TagPositions, type TagPosition } from "#payload/tagPositions";
 import { buildQuoteOpenTable } from "#payload/jsQuoteTable";
 import {
   decodeHtmlEntities,
@@ -26,6 +26,10 @@ const TEMPLATING_SCRIPT_TYPES = new Set([
   "text/x-jquery-tmpl",
   "text/x-underscore-template",
 ]);
+
+// One attribute of a start tag: its name, then its value with any quotes around it.
+const RAW_ATTR = /([^\s/=>]+)(?:\s*=\s*((["'])[^]*?\3|[^\s>]+))?/g;
+const SELF_CLOSED_RAW = /<(script|style)(?:\s[^<>]*)?\/>/gi;
 
 type RawAttrDetail = { value: string; quote: '"' | "'" | "" };
 type Spans = { starts: number[]; ends: number[] };
@@ -143,6 +147,7 @@ const TAG = {
   INPUT: "INPUT",
   LINK: "LINK",
   META: "META",
+  NOSCRIPT: "NOSCRIPT",
   OBJECT: "OBJECT",
   PLAINTEXT: "PLAINTEXT",
   SCRIPT: "SCRIPT",
@@ -278,7 +283,7 @@ class ResponseBodyPayloadGenerator {
 
   constructor(html: string) {
     this.body = html;
-    this.root = parse(html, {
+    this.root = parse(this.withSelfClosedEnded(), {
       comment: true,
       voidTag: { tags: VOID_TAGS },
       blockTextElements: {
@@ -286,6 +291,17 @@ class ResponseBodyPayloadGenerator {
         style: true,
         pre: true,
       },
+    });
+  }
+
+  // "<style/>" in an <svg> or <math> is a whole element, which the parser reads as an open one
+  // holding the rest of the page: give it an end tag.
+  private withSelfClosedEnded(): string {
+    return this.body.replace(SELF_CLOSED_RAW, (tag: string, name: string, offset: number) => {
+      const positions = this.tagPositions();
+      const isWhole =
+        positions.lastTagStart(offset) === offset && !positions.markupAt(offset + tag.length);
+      return isWhole ? `${tag}</${name}>` : tag;
     });
   }
 
@@ -299,14 +315,12 @@ class ResponseBodyPayloadGenerator {
   private execScriptList?: HTMLElement[];
   private commentTexts?: string[];
   private attrCache = new WeakMap<object, Record<string, string>>();
-  private rawAttrCache = new WeakMap<object, Map<string, RawAttrDetail | null>>();
-  private rawAttrRegexes = new Map<string, RegExp>();
+  private rawAttrCache = new WeakMap<object, Map<string, RawAttrDetail>>();
   private textCache = new WeakMap<object, unknown>();
   private innerLowerCache = new WeakMap<object, string>();
   private lowerCache = new Map<string, string>();
   private quoteOpenTables = new Map<string, Int32Array>();
   private bodyLowerCache?: string;
-  private plaintextOpenCache?: number;
   private tagSpanCache?: Spans;
   private handlerSpanCache?: Spans;
   private tagPositionIndex?: TagPositions;
@@ -442,7 +456,7 @@ class ResponseBodyPayloadGenerator {
 
   private bodyLower(): string {
     if (this.bodyLowerCache === undefined) {
-      this.bodyLowerCache = this.body.toLowerCase();
+      this.bodyLowerCache = lowerInPlace(this.body);
     }
     return this.bodyLowerCache;
   }
@@ -612,13 +626,8 @@ class ResponseBodyPayloadGenerator {
   // the rest of the document as text from there on (the element has no end tag), while
   // node-html-parser drops the element and reports that text as ordinary flow text.
   private onlyAfterPlaintext(marker: string): boolean {
-    this.plaintextOpenCache ??= this.bodyLower().search(/<plaintext[\s/>]/);
-    const open = this.plaintextOpenCache;
-    if (open === -1) {
-      return false;
-    }
-    const first = this.bodyLower().indexOf(marker.toLowerCase());
-    return first !== -1 && first > open;
+    const first = this.bodyLower().indexOf(lowerInPlace(marker));
+    return first !== -1 && this.tagPositions().isAfterPlaintext(first);
   }
 
   private containsTextOutsideTags(
@@ -650,17 +659,13 @@ class ResponseBodyPayloadGenerator {
   // inside a value can still end it, so they keep counting.
   private noTextOccurrence(marker: string, exclude: string[]): boolean {
     const bodyLC = this.bodyLower();
-    const markerLC = marker.toLowerCase();
-    // Lowercasing can change length for some non-ASCII chars; only then are bodyLC
-    // offsets unusable as body offsets for the attribute-value check.
-    const shouldCheckAttrValue = marker.includes(CHAR.LT) && bodyLC.length === this.body.length;
+    const markerLC = lowerInPlace(marker);
+    const isTagOpener = marker.includes(CHAR.LT);
     let pos = bodyLC.indexOf(markerLC);
     while (pos !== -1) {
-      const where = shouldCheckAttrValue ? this.tagPositionAt(pos) : "text";
+      const where = isTagOpener ? this.tagPositionAt(pos) : "text";
       const isInAttrValue = where === "quoted" || where === "unquoted";
-      const isInComment = bodyLC.lastIndexOf("<!--", pos) > bodyLC.lastIndexOf("-->", pos);
-      const isElsewhere = isInAttrValue || isInComment || this.insideElement(bodyLC, pos, exclude);
-      if (!isElsewhere) {
+      if (!isInAttrValue && !this.isInMarkup(pos, exclude)) {
         return false;
       }
       pos = bodyLC.indexOf(markerLC, pos + 1);
@@ -668,18 +673,16 @@ class ResponseBodyPayloadGenerator {
     return true;
   }
 
-  private insideElement(bodyLC: string, pos: number, tags: string[]): boolean {
-    for (const tag of tags) {
-      const lastOpen = bodyLC.lastIndexOf(`<${tag.toLowerCase()}`, pos);
-      if (lastOpen === -1) {
-        continue;
-      }
-      const lastClose = bodyLC.lastIndexOf(`</${tag.toLowerCase()}>`, pos);
-      if (lastClose < lastOpen) {
-        return true;
-      }
-    }
-    return false;
+  // Whether body[pos] is in a comment or in one of the `tags`.
+  private isInMarkup(pos: number, tags: string[]): boolean {
+    const positions = this.tagPositions();
+    const markup = positions.markupAt(pos);
+    return (
+      markup === "comment" ||
+      (markup !== undefined && tags.includes(markup.toUpperCase())) ||
+      (tags.includes(TAG.NOSCRIPT) && positions.isInNoscript(pos)) ||
+      (tags.includes(TAG.PLAINTEXT) && positions.isAfterPlaintext(pos))
+    );
   }
 
   private uniq<T>(items: T[]): T[] {
@@ -1072,51 +1075,30 @@ class ResponseBodyPayloadGenerator {
     return this.uniq([value, urlDec, htmlDec, jsDec, htmlJsDec]);
   }
 
-  /**
-   * Escape a string so it can be safely embedded as a literal inside a RegExp pattern.
-   */
-  private static escapeRegexLiteral(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   private getRawAttrDetail(element: HTMLElement, name: string): RawAttrDetail | null {
     let byName = this.rawAttrCache.get(element);
     if (!byName) {
-      byName = new Map();
+      byName = ResponseBodyPayloadGenerator.readRawAttrs(element.rawAttrs);
       this.rawAttrCache.set(element, byName);
     }
-    let detail = byName.get(name);
-    if (detail === undefined) {
-      detail = this.parseRawAttrDetail(element, name);
-      byName.set(name, detail);
-    }
-    return detail;
+    return byName.get(name.toLowerCase()) ?? null;
   }
 
-  private parseRawAttrDetail(element: HTMLElement, name: string): RawAttrDetail | null {
-    const raw: string | undefined = element.rawAttrs;
-    if (!raw) {
-      return null;
-    }
-    let regex = this.rawAttrRegexes.get(name);
-    if (!regex) {
-      regex = new RegExp(
-        `(?:^|\\s)${ResponseBodyPayloadGenerator.escapeRegexLiteral(name)}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
-        "i",
+  // Each attribute with a value, by lower-case name. Read in order, so that a name inside
+  // another value is not one; a repeated name keeps its first value, as in a browser.
+  private static readRawAttrs(raw: string): Map<string, RawAttrDetail> {
+    const byName = new Map<string, RawAttrDetail>();
+    for (const [, name = "", written, quote] of raw.matchAll(RAW_ATTR)) {
+      const key = name.toLowerCase();
+      if (written === undefined || byName.has(key)) {
+        continue;
+      }
+      byName.set(
+        key,
+        isQuoteChar(quote) ? { value: written.slice(1, -1), quote } : { value: written, quote: "" },
       );
-      this.rawAttrRegexes.set(name, regex);
     }
-    const found = regex.exec(raw);
-    if (!found) {
-      return null;
-    }
-    if (found[1] !== undefined) {
-      return { value: found[1], quote: '"' };
-    }
-    if (found[2] !== undefined) {
-      return { value: found[2], quote: "'" };
-    }
-    return { value: found[3] ?? "", quote: "" };
+    return byName;
   }
 
   // Quote chars enclosing the (non-overlapping) occurrences of value in text.
@@ -1652,6 +1634,18 @@ class ResponseBodyPayloadGenerator {
       }
     }
     return undefined;
+  }
+
+  /** Whether `text` starts in an unquoted attribute value anywhere in the body. */
+  public startsInUnquotedAttr(text: string): boolean {
+    let pos = this.body.indexOf(text);
+    while (pos !== -1) {
+      if (this.tagPositionAt(pos) === "unquoted") {
+        return true;
+      }
+      pos = this.body.indexOf(text, pos + 1);
+    }
+    return false;
   }
 
   // ------- detect() helper breakdown -------
@@ -2853,8 +2847,8 @@ class ResponseBodyPayloadGenerator {
    * Ordering & Determinism:
    *  - Sets (payloadSet/contextSet) preserve logical insertion order by operating on a Set then
    *    spreading to arrays at the end – consistent test snapshots rely on stable ordering of traversal.
-   *  - Early returns in handlers ensure the *first* structural match for a node governs classification,
-   *    preventing double counting the same occurrence into multiple mutually exclusive contexts.
+   *  - A node is a script or style, text, a comment or an element: the first handler that takes it
+   *    classifies it. Each attribute of an element that holds the value is classified by itself.
    *
    * Complexity:
    *  Let N = total DOM nodes, A = total attributes on candidate elements.
@@ -3430,7 +3424,6 @@ class ResponseBodyPayloadGenerator {
         payloadSet,
         contextSet,
       });
-      return;
     }
   }
 
@@ -3569,7 +3562,7 @@ class ResponseBodyPayloadGenerator {
   private static addMetaRefreshContext(hit: AttrHit): boolean {
     const { payloadSet, contextSet } = hit;
     const httpEquiv = (hit.el.getAttribute(ATTR.HTTP_EQUIV) || "").toLowerCase();
-    if (!(httpEquiv === HTTP_EQUIV_REFRESH && /url\s*=/.test(hit.decoded))) {
+    if (!(httpEquiv === HTTP_EQUIV_REFRESH && /url\s*=/i.test(hit.decoded))) {
       return false;
     }
     contextSet.add("metaRefresh");

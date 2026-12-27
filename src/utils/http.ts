@@ -38,9 +38,14 @@ export function nonBlankHeaderValue(raw: HeaderValue): string | undefined {
   return typeof raw === "string" && raw.trim().length > 0 ? raw : undefined;
 }
 
+/** The type a Content-Type names, lower-case and without its parameters; "" when it names none. */
+export function baseContentType(raw: HeaderValue): string {
+  const [base = ""] = (nonBlankHeaderValue(raw) ?? "").split(";");
+  return base.trim().toLowerCase();
+}
+
 export function isJsContentType(rawContentType: HeaderValue): boolean {
-  const base = nonBlankHeaderValue(rawContentType)?.split(";")[0]?.trim().toLowerCase();
-  return !!base && JS_CONTENT_TYPES.has(base);
+  return JS_CONTENT_TYPES.has(baseContentType(rawContentType));
 }
 
 const XML_CONTENT_TYPES = new Set<string>([
@@ -50,14 +55,6 @@ const XML_CONTENT_TYPES = new Set<string>([
   "application/atom+xml",
   "application/rdf+xml",
 ]);
-
-function baseContentType(raw: HeaderValue): string {
-  const contentType = Array.isArray(raw)
-    ? raw.find((value) => value && value.trim().length > 0)
-    : raw;
-  const [base = ""] = (contentType ?? "").split(";");
-  return base.trim().toLowerCase();
-}
 
 // An XML document, read by its own generator (analysis/xmlSse.ts). Whether it is scanned at
 // all still follows the content-type list.
@@ -113,8 +110,8 @@ export function passesContentTypeGating(
   noSniffContentTypes: readonly string[],
 ): boolean {
   const normalizedCT = nonBlankHeaderValue(rawContentType);
-  const ctValue = normalizedCT?.split(";")[0]?.toLowerCase();
-  const isHtmlLike = !!ctValue && noSniffContentTypes.includes(ctValue);
+  const base = baseContentType(rawContentType);
+  const isHtmlLike = base.length > 0 && noSniffContentTypes.includes(base);
 
   const nosniffLower = lowerNoSniff(rawNoSniff);
   const hasNoSniff = !!nosniffLower && nosniffLower.includes(NOSNIFF);

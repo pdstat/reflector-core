@@ -3,6 +3,8 @@ import { standardHooks } from "#core/hooks";
 import { enumerateRequestParameters } from "#utils/params";
 import { DEFAULT_ENGINE_OPTIONS } from "#core/options";
 import type { ProbeSpec } from "#core/http";
+import type { RequestParameter } from "#core/types";
+import { buildEndpoint } from "#utils/http";
 import { fakeSpec, type FakeHeaders } from "#fakes/caido";
 
 interface SpecOptions {
@@ -111,6 +113,35 @@ describe("enumerateRequestParameters", () => {
     const second = enumerateRequestParameters(spec, sdk, 200, true);
     expect(first.length).toBe(1);
     expect(second.length).toBe(0); // already tracked
+  });
+
+  test("a seen param is listed again beside one with a new value, unless it is ambiguous", () => {
+    const sdk = makeSdk();
+    const base = uniqueSpec({ query: "q=hello&page=12" });
+    enumerateRequestParameters(base, sdk, 200, true);
+    const next = { ...base, getQuery: () => "q=hello&q=hello&page=12&view=print" };
+    const out = enumerateRequestParameters(next, sdk, 200, true);
+    expect(out.map((param) => param.key)).toEqual(["q", "view"]);
+  });
+
+  test("a seen param of three chars is listed again, one with no name never is", () => {
+    const sdk = makeSdk();
+    const base = uniqueSpec({ query: "q=abc&=unnamed" });
+    expect(enumerateRequestParameters(base, sdk, 200, true).map(({ key }) => key)).toEqual(["q"]);
+    const next = { ...base, getQuery: () => "q=abc&=unnamed&view=print" };
+    const out = enumerateRequestParameters(next, sdk, 200, true);
+    expect(out.map(({ key }) => key)).toEqual(["q", "view"]);
+  });
+
+  test("a param confirmed by name is not listed again", () => {
+    const sdk = makeSdk();
+    const base = uniqueSpec({ query: "q=hello" });
+    const [param] = enumerateRequestParameters(base, sdk, 200, true);
+    expect(param?.key).toBe("q");
+    sdk.state.bodyParams.markConfirmed(buildEndpoint(base), param as RequestParameter);
+    const next = { ...base, getQuery: () => "q=other&view=print" };
+    const out = enumerateRequestParameters(next, sdk, 200, true);
+    expect(out.map(({ key }) => key)).toEqual(["view"]);
   });
 
   test("track=false returns parameters each time (no store mutation)", () => {

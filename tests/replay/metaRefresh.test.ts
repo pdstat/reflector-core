@@ -1,6 +1,18 @@
 import { runVariant, strip } from "./variantOf.js";
 import metaFixture from "./meta-refresh.fixture.js";
 
+test.each(["url", "URL", "Url "])(
+  "a sealed value after %s= sets where the page goes",
+  async (key) => {
+    const { found } = await runVariant(metaFixture, {
+      name: `meta-${key.trim()}-${String(key.length)}`,
+      template: `<html><head><meta http-equiv="Refresh" content="0; ${key}=__REFLECT__"></head></html>`,
+      escape: strip(/[<>"']/g),
+    });
+    expect(found).toMatchObject({ context: "URL Host Control (meta refresh)", severity: "high" });
+  },
+);
+
 describe("a breakout from a quoted attribute", () => {
   test("from a <meta> refresh, a new tag runs where a focus handler cannot", async () => {
     const { found, report } = await runVariant(metaFixture, { name: "meta-raw" });
