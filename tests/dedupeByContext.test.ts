@@ -81,12 +81,18 @@ describe("an unescaped view after another view of the same param", () => {
     ["a low finding, new value", "view=gadget&q=hello1234", "view=raw&q=world1234"],
     ["a low finding, same value", "view=gadget&q=hello1234", "view=raw&q=hello1234"],
     ["escaped text, new value", "view=safe&q=hello1234", "view=raw&q=world1234"],
+    ["escaped text, same value", "view=safe&q=hello1234", "view=raw&q=hello1234"],
     ["no reflection, same value", "view=none&q=hello1234", "view=raw&q=hello1234"],
     ["a header finding, same value", "view=header&q=hello1234", "view=raw&q=hello1234"],
   ])("%s: is found", async (_name, first, second) => {
     const [, found] = await visits(first, second);
     expect(found?.labels).toEqual([HTML]);
   });
+});
+
+test("an unescaped view is found when each of its values was seen, but not together", async () => {
+  const all = await visits("view=raw", "view=safe&q=hello1234", "view=raw&q=hello1234");
+  expect(all.map(({ labels }) => labels.at(0))).toEqual([undefined, expect.any(String), HTML]);
 });
 
 describe("what is not probed again", () => {
@@ -103,9 +109,19 @@ describe("what is not probed again", () => {
     expect(all.at(-1)?.sent).toBe(0);
   });
 
-  test("a seen value in contexts it was tested in, beside a new param", async () => {
-    const [, second] = await visits("view=safe&q=hello1234", "view=safe&q=hello1234&step=second");
+  test("a seen value in contexts it was tested in, beside a new token", async () => {
+    const token = "0123456789abcdef".repeat(3);
+    const [, second] = await visits(
+      `view=safe&q=hello1234&token=1${token}`,
+      `view=safe&q=hello1234&token=2${token}`,
+    );
     expect(second).toEqual({ sent: 0, labels: [] });
+  });
+
+  test("a seen value beside other params that change, once the cap is reached", async () => {
+    const steps = ["one", "two", "three", "four", "five"];
+    const all = await visits(...steps.map((step) => `view=safe&q=hello1234&step=${step}`));
+    expect(all.map(({ sent }) => sent > 0)).toEqual([true, true, true, false, false]);
   });
 
   test("a param with a high finding, in any context", async () => {

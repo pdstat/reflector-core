@@ -5,7 +5,7 @@ import type { FoundParam, InputSource, InputSourceSdk, SourceContext } from "#co
 import { optionsOf, stateOf, type ExtensionSettingsSdk } from "#core/extensionSettings";
 import type { OptionsSdk } from "#core/options";
 import { CODEC_IDS, type Codec, type CodecSdk } from "#core/codec";
-import type { ParamSource, RequestParameter } from "#core/types";
+import { SOURCE, type ParamSource, type RequestParameter } from "#core/types";
 import { safeDecodeURIComponent } from "#utils/decode";
 import { buildEndpoint } from "#utils/http";
 import type { StateSdk } from "#core/state";
@@ -22,6 +22,15 @@ const CHECKED_REQUEST_HEADERS = [
 
 // Up to this length a value occurs in most pages by chance.
 const AMBIGUOUS_VALUE_LENGTH = 2;
+const MAX_VIEW_LENGTH = 32;
+// Sources that pick no view of a page, or are part of its endpoint.
+const VISIT_IGNORES: ReadonlySet<string> = new Set([
+  SOURCE.Cookie,
+  SOURCE.Header,
+  SOURCE.Path,
+  SOURCE.ParamName,
+  SOURCE.RawUrl,
+]);
 
 const FETCH_METADATA_PREFIX = "sec-";
 const SKIP_REQUEST_HEADERS = new Set([
@@ -490,13 +499,23 @@ export function isAmbiguousValue(value: string | undefined): boolean {
   return (value ?? "").length <= AMBIGUOUS_VALUE_LENGTH;
 }
 
-// The params to test in a request with a value new to the endpoint, all of which are recorded.
-// A new value may move the others' reflections, so seen ones are listed too, except where
-// finding them would take a request of its own.
+// The query and body values a request sends. A long one (a token, a text) picks no view of the
+// page and can differ on every request, so only its param's name counts.
+function valuesSent(params: RequestParameter[]): string {
+  return params
+    .filter(({ source }) => !VISIT_IGNORES.has(source))
+    .map(({ key, value = "" }) => [key, value.length > MAX_VIEW_LENGTH ? "" : value].join("="))
+    .join("\u0000");
+}
+
+// The params to test in a request with a value, or a set of values, new to the endpoint, which
+// are recorded. Either may move the others' reflections, so seen ones are listed too, except
+// where finding them would take a request of its own.
 function trackedParams(run: Enumeration, params: RequestParameter[]): RequestParameter[] {
   const store = run.sdk.state.bodyParams;
   const listed = new Map<string, RequestParameter>();
-  let hasNewValue = false;
+  const { visit, isNew } = store.visit(run.endpoint, valuesSent(params));
+  let hasNewValue = isNew;
   for (const param of params) {
     const identity = [param.source, param.key, param.value].join("\u0000");
     if (!param.key || listed.has(identity) || store.isConfirmed(run.endpoint, param)) {
@@ -508,15 +527,15 @@ function trackedParams(run: Enumeration, params: RequestParameter[]): RequestPar
     } else if (isAmbiguousValue(param.value)) {
       continue;
     }
-    listed.set(identity, param);
+    listed.set(identity, { ...param, visit });
   }
   return hasNewValue ? [...listed.values()] : [];
 }
 
 /**
  * The request's params, from each input source in order. With `shouldTrack` (not for a
- * header-only scan), a request with no value new to the endpoint gives none, and a param
- * confirmed there by name is left out.
+ * header-only scan), a request with no value or set of values new to the endpoint gives none,
+ * and a param confirmed there by name is left out.
  */
 export function enumerateRequestParameters(
   requestOrSpec: HttpRequest | ProbeSpec,

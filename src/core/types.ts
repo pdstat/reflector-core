@@ -242,6 +242,8 @@ export interface RequestParameter {
   // values that start with it. A `cacheBuster` pair gets a fresh value on every probe.
   valuePrefix?: string;
   cacheBuster?: string;
+  // Which of the endpoint's sets of values it came in (stores/trackedParam.ts).
+  visit?: number | undefined;
 }
 
 // The only SDK surface the payload generators use: logging.

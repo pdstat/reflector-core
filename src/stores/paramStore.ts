@@ -10,8 +10,8 @@ import { TESTED_VALUE_WINDOW, UNCONFIRMED_VALUE_CAP } from "#core/constants";
  *   `money'` reflects inside a SQL error page.
  * - A param confirmed at high severity or above is deduped by name. One confirmed below that
  *   in a header is deduped only for the headers of its finding.
- * - A param that reflected with no such finding for UNCONFIRMED_VALUE_CAP distinct values in
- *   the same set of contexts is capped: new values landing in those contexts are not
+ * - A param that reflected with no such finding for UNCONFIRMED_VALUE_CAP distinct values, or
+ *   visits, in the same set of contexts is capped: later ones landing in those contexts are not
  *   probed (rotating tokens, nonces). A value reflecting in a new context still is.
  */
 export class TestedParamStore {
@@ -20,7 +20,10 @@ export class TestedParamStore {
   private confirmed = new Set<string>();
   // nameKey -> keys of the context sets it was confirmed in
   private confirmedIn = new Map<string, Set<string>>();
-  // nameKey -> context-set key -> values that reflected there without confirming
+  // endpoint -> set of values a request sent -> its number
+  private visits = new Map<string, Map<string, number>>();
+  private lastVisit = 0;
+  // nameKey -> context-set key -> values and visits that reflected there without confirming
   private unconfirmed = new Map<string, Map<string, Set<string>>>();
 
   private nameKey(endpoint: string, param: TrackedParam): string {
@@ -31,6 +34,30 @@ export class TestedParamStore {
     return [...new Set(contexts)]
       .sort((left, right) => (left < right ? -1 : Number(left > right)))
       .join("|");
+  }
+
+  private static testKey({ visit }: TrackedParam, contexts: string[]): string {
+    return `${TestedParamStore.contextKey(contexts)}\u0000${String(visit)}`;
+  }
+
+  private static valueKey({ value = "", visit }: TrackedParam): string {
+    return visit === undefined ? value : `${value}\u0000${String(visit)}`;
+  }
+
+  /** The number of a request's set of values on the endpoint, and whether it is new there. */
+  visit(endpoint: string, values: string): { visit: number; isNew: boolean } {
+    const seen = this.visits.get(endpoint) ?? new Map<string, number>();
+    this.visits.set(endpoint, seen);
+    const known = seen.get(values);
+    if (known !== undefined) {
+      return { visit: known, isNew: false };
+    }
+    this.lastVisit += 1;
+    seen.set(values, this.lastVisit);
+    if (seen.size > TESTED_VALUE_WINDOW) {
+      seen.delete(seen.keys().next().value as string);
+    }
+    return { visit: this.lastVisit, isNew: true };
   }
 
   paramTested(endpoint: string, candidate: TrackedParam): boolean {
@@ -53,7 +80,7 @@ export class TestedParamStore {
     const testedIn = seen.get(value) ?? new Set();
     seen.set(value, testedIn);
     if (contexts) {
-      testedIn.add(TestedParamStore.contextKey(contexts));
+      testedIn.add(TestedParamStore.testKey(param, contexts));
     }
     if (seen.size > TESTED_VALUE_WINDOW) {
       const oldest = seen.keys().next().value as string;
@@ -77,7 +104,7 @@ export class TestedParamStore {
     return this.confirmed.has(this.nameKey(endpoint, param));
   }
 
-  /** True when the param is confirmed, or this value tested, in this exact set of contexts. */
+  /** True when the param is confirmed, or tested on this visit, in this exact set of contexts. */
   testedIn(endpoint: string, param: TrackedParam, contexts: string[]): boolean {
     const name = this.nameKey(endpoint, param);
     const ctx = TestedParamStore.contextKey(contexts);
@@ -85,7 +112,7 @@ export class TestedParamStore {
       return true;
     }
     const testedIn = this.values.get(name)?.get(param.value ?? "");
-    return testedIn?.has(ctx) ?? false;
+    return testedIn?.has(TestedParamStore.testKey(param, contexts)) ?? false;
   }
 
   /** True when the param is tested in, or capped for, this exact set of contexts. */
@@ -102,7 +129,7 @@ export class TestedParamStore {
    * Records a value whose probes completed without a finding that dedupes the param.
    *
    * Returns:
-   *   true when this value is the one that reaches the cap, so the caller can log it once.
+   *   true when this is the one that reaches the cap, so the caller can log it once.
    */
   recordUnconfirmed(endpoint: string, param: TrackedParam, contexts: string[]): boolean {
     const name = this.nameKey(endpoint, param);
@@ -117,10 +144,10 @@ export class TestedParamStore {
       values = new Set();
       byContext.set(ctx, values);
     }
-    if (values.size >= UNCONFIRMED_VALUE_CAP || values.has(param.value ?? "")) {
+    if (values.size >= UNCONFIRMED_VALUE_CAP || values.has(TestedParamStore.valueKey(param))) {
       return false;
     }
-    values.add(param.value ?? "");
+    values.add(TestedParamStore.valueKey(param));
     return values.size === UNCONFIRMED_VALUE_CAP;
   }
 
@@ -135,7 +162,7 @@ export class TestedParamStore {
       this.forgetSeenValue(name, value);
       this.confirmed.delete(name);
       this.confirmedIn.delete(name);
-      this.forgetUnconfirmedValue(name, value);
+      this.forgetUnconfirmedValue(name, TestedParamStore.valueKey(param));
     }
   }
 
