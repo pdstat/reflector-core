@@ -133,6 +133,24 @@ describe("enumerateRequestParameters", () => {
     expect(out.map(({ key }) => key)).toEqual(["q", "view"]);
   });
 
+  test("a visit is told by its short query and body values, not by its cookies or long ones", () => {
+    const sdk = makeSdk();
+    const base = uniqueSpec({ query: "" });
+    function visitOf(query: string, cookie = "seen=first"): number | undefined {
+      base.setQuery(query);
+      base.setHeader("Cookie", cookie);
+      const out = enumerateRequestParameters(base, sdk, 200, true);
+      return out.find(({ key }) => key === "view")?.visit;
+    }
+    const long = "x".repeat(32);
+    const first = visitOf(`view=print&step=${long}y`);
+    expect(first).toBeDefined();
+    expect(visitOf(`view=print&step=${long}z`)).toBe(first);
+    expect(visitOf(`view=print&step=${long}y`, "seen=second")).toBe(first);
+    const others = [visitOf(`view=print&step=${long}`), visitOf("view=print&step=two")];
+    expect(new Set([first, ...others]).size).toBe(3);
+  });
+
   test("a param confirmed by name is not listed again", () => {
     const sdk = makeSdk();
     const base = uniqueSpec({ query: "q=hello" });
