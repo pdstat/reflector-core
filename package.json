@@ -89,7 +89,7 @@
   },
   "dependencies": {
     "node-html-parser": "9.0.22",
-    "tldts": "7.4.19"
+    "tldts": "7.6.10"
   },
   "peerDependencies": {
     "ajv": "8.20.0"
