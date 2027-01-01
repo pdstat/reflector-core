@@ -3,6 +3,7 @@ import { xmlSeverity } from "#analysis/xmlSse";
 import { bodyScannable, isXmlContentType } from "#utils/http";
 import { gadgetFor } from "#analysis/gadgets";
 import { generateReport } from "#analysis/reporting";
+import { fakeResponse } from "#fakes/caido";
 import { testEngine } from "#fakes/engine";
 import type { AnalyzedReflectedParameter } from "#core/types";
 import {
@@ -70,8 +71,12 @@ describe("content types", () => {
   });
 
   test("an event stream is scanned though it is not in the content-type list", () => {
-    expect(bodyScannable("text/event-stream", "nosniff", testEngine.options)).toBe(true);
-    expect(bodyScannable("text/plain", "nosniff", testEngine.options)).toBe(false);
+    function isScanned(type: string) {
+      const headers = { "Content-Type": type, "X-Content-Type-Options": "nosniff" };
+      return bodyScannable(fakeResponse({ code: 200, headers, body: "" }), testEngine.options);
+    }
+    expect(isScanned("text/event-stream")).toBe(true);
+    expect(isScanned("text/plain")).toBe(false);
   });
 });
 

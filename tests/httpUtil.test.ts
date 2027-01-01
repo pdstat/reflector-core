@@ -1,6 +1,11 @@
-import { buildEndpoint } from "#utils/http";
-import { fakeRequest } from "#fakes/caido";
-import { passesContentTypeGating, isJsContentType } from "#utils/http";
+import {
+  baseContentType,
+  bodyScannable,
+  buildEndpoint,
+  isJsContentType,
+  passesContentTypeGating,
+} from "#utils/http";
+import { fakeRequest, fakeResponse } from "#fakes/caido";
 
 const HTML_TYPES = ["text/html", "application/xhtml+xml"];
 
@@ -26,6 +31,8 @@ describe("isJsContentType", () => {
     expect(isJsContentType("text/javascript; charset=UTF-8")).toBe(true);
     expect(isJsContentType("Application/X-JavaScript")).toBe(true);
     expect(isJsContentType(["text/javascript"])).toBe(true);
+    expect(isJsContentType("text/x-javascript")).toBe(true);
+    expect(isJsContentType("text/jscript")).toBe(true);
   });
   test("rejects non-JS content types", () => {
     expect(isJsContentType("text/html")).toBe(false);
@@ -36,6 +43,73 @@ describe("isJsContentType", () => {
   test("does not pass standard content-type gating (JS is handled separately)", () => {
     expect(passesContentTypeGating("application/javascript", undefined, HTML_TYPES)).toBe(false);
     expect(passesContentTypeGating("text/javascript", undefined, HTML_TYPES)).toBe(false);
+  });
+});
+
+// The type Chromium gives a page served with the header.
+describe("baseContentType", () => {
+  test.each<[string | string[] | undefined, string]>([
+    ["Text/HTML; charset=utf-8", "text/html"],
+    ["text/html(x)", "text/html"],
+    ["text/html charset=utf-8", "text/html"],
+    ["text/plain, text/html", "text/html"],
+    ["text/html, text/plain", "text/plain"],
+    ["text/html, */*", "text/html"],
+    ["text/html, html", "text/html"],
+    [["text/plain", "text/html"], "text/html"],
+    [["text/html", "text/plain"], "text/plain"],
+    ['text/plain;a=",", text/html', "text/html"],
+    ['text/plain; a="x, text/html"', "text/plain"],
+    ['text/plain; a="\\", text/html"', "text/plain"],
+    ["*/*", ""],
+    ["html", ""],
+    [";text/html", ""],
+    ["text / html", ""],
+    ["unknown/unknown", ""],
+    ["Application/Unknown; charset=utf-8", ""],
+    ["", ""],
+    [[], ""],
+    [undefined, ""],
+  ])("%j is %j", (header, type) => {
+    expect(baseContentType(header)).toBe(type);
+  });
+});
+
+describe("a body whose Content-Type names no type", () => {
+  function isScanned(type: string, body: string, headers: Record<string, string> = {}) {
+    const response = fakeResponse({
+      code: 200,
+      headers: { "Content-Type": type, ...headers },
+      body,
+    });
+    const options = { checkJsResponseReflections: true, noSniffContentTypes: HTML_TYPES };
+    return bodyScannable(response, options);
+  }
+
+  test.each(["*/*", "html", "unknown/unknown", ";text/html"])("%s: HTML is scanned", (type) => {
+    for (const body of [
+      "<html><p>a",
+      "\n <!DOCTYPE HTML>",
+      "<!-- a",
+      "<P >a",
+      "<h1>a",
+      "<a href=b>",
+    ]) {
+      expect(isScanned(type, body)).toBe(true);
+    }
+  });
+
+  test.each(["*/*", "html", "unknown/unknown", ";text/html"])("%s: text is not", (type) => {
+    for (const body of ["Results for <b>a", `{"a":"<html>"}`, "<pre>a", "<html", "<custom>", ""]) {
+      expect(isScanned(type, body)).toBe(false);
+    }
+  });
+
+  test("nosniff leaves it text, and a named type is not sniffed", () => {
+    expect(isScanned("*/*", "<html>", { "X-Content-Type-Options": "nosniff" })).toBe(false);
+    expect(isScanned("text/plain", "<html>")).toBe(false);
+    expect(isScanned("foo/bar", "<html>")).toBe(false);
+    expect(isScanned("text/html", "a")).toBe(true);
   });
 });
 

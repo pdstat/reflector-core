@@ -54,8 +54,7 @@ export interface OwnBaseline {
 }
 
 function echoes(response: HttpResponse, value: string, options: ContentTypeOptions): boolean {
-  const type = response.getHeader("Content-Type");
-  if (!bodyScannable(type, response.getHeader("X-Content-Type-Options"), options)) {
+  if (!bodyScannable(response, options)) {
     return false;
   }
   return (response.getBody()?.toText() || "").includes(value);
@@ -80,9 +79,7 @@ function isStableLikeBaseline(
   baseline: Baseline,
   options: ContentTypeOptions,
 ): boolean {
-  const ctHeader = probe.response.getHeader("Content-Type");
-  const nosniffHeader = probe.response.getHeader("X-Content-Type-Options");
-  if (!bodyScannable(ctHeader, nosniffHeader, options)) {
+  if (!bodyScannable(probe.response, options)) {
     return false;
   }
   const isCodeEqual = probe.response.getCode() === baseline.code;
