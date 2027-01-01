@@ -150,3 +150,38 @@ describe("a value that moves to another response header", () => {
     expect(second).toEqual({ sent: 0, labels: [] });
   });
 });
+
+describe("what repeat visits cost", () => {
+  test("two more visits are probed, each with no more probes than the first", async () => {
+    const pages = ["one", "two", "three", "four", "five", "six"].map(
+      (step) => `view=gadget&q=hello1234&p=${step}`,
+    );
+    const [first = 0, second = 0, third = 0, ...later] = (await visits(...pages)).map(
+      ({ sent }) => sent,
+    );
+    expect(second).toBeGreaterThan(0);
+    expect(second).toBeLessThan(first);
+    expect(third).toBe(second);
+    expect(later).toEqual([0, 0, 0]);
+  });
+
+  test("only the probes of a seen value let those of other scans go first", async () => {
+    const state = freshState();
+    const send = vi.spyOn(state.limiter, "send");
+    // Whether each probe that changed `key` was sent as a repeat.
+    async function repeatsOf(key: string, query: string): Promise<Set<boolean>> {
+      send.mockClear();
+      await visit(state, query, (sent) =>
+        page(`<a target="${escaped(sent.get("q") ?? "")}">${escaped(sent.get("next") ?? "")}</a>`),
+      );
+      const value = new URLSearchParams(query).get(key);
+      const changed = send.mock.calls.filter(
+        ([, spec]) => new URLSearchParams(spec.getQuery()).get(key) !== value,
+      );
+      return new Set(changed.map(([, , , kind]) => kind === "repeat"));
+    }
+    expect(await repeatsOf("q", "q=hello1234")).toEqual(new Set([false]));
+    expect(await repeatsOf("q", "q=hello1234&next=world1234")).toEqual(new Set([true]));
+    expect(await repeatsOf("next", "q=hello1234&next=other1234")).toEqual(new Set([false]));
+  });
+});

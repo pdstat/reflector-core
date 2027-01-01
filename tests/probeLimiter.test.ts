@@ -152,6 +152,68 @@ describe("ProbeLimiter concurrency and ordering", () => {
     expect(calls.map((call) => call.spec.getPath())).toEqual(["/first-1", "/first-2", "/second-1"]);
   });
 
+  describe("repeat probes", () => {
+    // One probe in flight, then "seen" queued as a repeat and "new" by a later scan.
+    async function queued() {
+      const { clock, limiter, log } = setup({ concurrency: 1, rps: 0 });
+      const { send, calls } = controllableSend();
+      const revisit = limiter.beginScan(log);
+      void limiter.send(send, spec("x.com", "in-flight"), limiter.beginScan(log));
+      void limiter.send(send, spec("x.com", "seen"), revisit, "repeat");
+      void limiter.send(send, spec("x.com", "seen-too"), revisit, "repeat");
+      void limiter.send(send, spec("x.com", "new"), limiter.beginScan(log));
+      async function paths(): Promise<string[]> {
+        for (let i = 0; i < 4; i++) {
+          nth(calls, i).settle(response(200));
+          await flush();
+        }
+        return calls.map((call) => call.spec.getPath());
+      }
+      await flush();
+      return { clock, paths };
+    }
+
+    test("go behind the probes of later scans", async () => {
+      const { paths } = await queued();
+      expect(await paths()).toEqual(["/in-flight", "/new", "/seen", "/seen-too"]);
+    });
+
+    test("wait until just before the hold ends", async () => {
+      const { clock, paths } = await queued();
+      await clock.advance(LIMITS.repeatHoldMs - 1);
+      expect(await paths()).toEqual(["/in-flight", "/new", "/seen", "/seen-too"]);
+    });
+
+    test("take their scan's place once the hold ends", async () => {
+      const { clock, paths } = await queued();
+      await clock.advance(LIMITS.repeatHoldMs);
+      expect(await paths()).toEqual(["/in-flight", "/seen", "/seen-too", "/new"]);
+    });
+
+    test("are held once per scan, so that its findings are not held again and again", async () => {
+      const { clock, limiter, log } = setup({ concurrency: 1, rps: 0 });
+      const { send, calls } = controllableSend();
+      const revisit = limiter.beginScan(log);
+      void limiter.send(send, spec("x.com", "seen"), revisit, "repeat");
+      await clock.advance(LIMITS.repeatHoldMs);
+      void limiter.send(send, spec("x.com", "seen-too"), revisit, "repeat");
+      void limiter.send(send, spec("x.com", "new"), limiter.beginScan(log));
+      nth(calls, 0).settle(response(200));
+      await flush();
+      expect(nth(calls, 1).spec.getPath()).toBe("/seen-too");
+    });
+
+    test("use every slot when nothing else waits", async () => {
+      const { limiter, log } = setup({ concurrency: 2, rps: 0 });
+      const { send, calls } = controllableSend();
+      const revisit = limiter.beginScan(log);
+      void limiter.send(send, spec("x.com"), revisit, "repeat");
+      void limiter.send(send, spec("x.com"), revisit, "repeat");
+      await flush();
+      expect(calls).toHaveLength(2);
+    });
+  });
+
   test("spaces dispatches by the requests-per-second cap", async () => {
     const { clock, limiter, log } = setup({ concurrency: 10, rps: 5 });
     const { send, calls } = controllableSend();
@@ -377,6 +439,15 @@ describe("ProbeLimiter backlog and idleness", () => {
     await clock.advance(1);
     expect(limiter.isBacklogged("api.x.com")).toBe(true);
     expect(limiter.isBacklogged("other.com")).toBe(false);
+  });
+
+  test("repeat probes that wait are not a backlog", async () => {
+    const { clock, limiter, log } = setup({ concurrency: 1, rps: 0 });
+    const { send } = controllableSend();
+    void limiter.send(send, spec("x.com"), limiter.beginScan(log)).catch(() => {});
+    void limiter.send(send, spec("x.com"), limiter.beginScan(log), "repeat").catch(() => {});
+    await clock.advance(LIMITS.backlogMs + 1);
+    expect(limiter.isBacklogged("x.com")).toBe(false);
   });
 
   test("a probe long in flight, with none queued, is not a backlog", async () => {

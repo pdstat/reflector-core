@@ -1,4 +1,4 @@
-import type { HttpRequest, HttpResponse, Exchange } from "#core/http";
+import type { HttpRequest, HttpResponse, Exchange, ProbeSpec } from "#core/http";
 import { CODEC_IDS } from "#core/codec";
 import type { ValueForm } from "#core/inputSource";
 import type { EngineHooks, HookSdk } from "#core/hooks";
@@ -301,7 +301,9 @@ export async function checkBodyParams(
   };
   // Params probe concurrently; the probe limiter caps how many requests are in flight.
   const results = await Promise.all(
-    params.map((param) => unlessAborted(() => checkParameter(scan, param), undefined)),
+    params.map((param) =>
+      unlessAborted(() => checkParameter(scanOf(scan, param), param), undefined),
+    ),
   );
   const found = results.filter((result): result is ReflectedParameter => result !== undefined);
   return [...found.map((reflected) => withMetaBody(reflected, reflectedOut)), ...scan.extra];
@@ -340,6 +342,18 @@ function withMetaBody(
 
 function isUpperCased(baseline: BaselineMatch): boolean {
   return baseline.decodedBy?.id === CODEC_IDS.upper;
+}
+
+// The scan `param` is probed with: a value seen before must not delay the probes of new ones.
+function scanOf(scan: BodyScan, param: RequestParameter): BodyScan {
+  const { sdk } = scan;
+  if (!param.isRepeat) {
+    return scan;
+  }
+  function send(spec: ProbeSpec): Promise<Exchange> {
+    return sdk.requests.send(spec, "repeat");
+  }
+  return { ...scan, sdk: { ...sdk, requests: { send } } };
 }
 
 async function checkParameter(

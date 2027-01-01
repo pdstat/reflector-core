@@ -22,7 +22,12 @@ export interface Scan {
   /** Aborts the scan; the first reason given is the one kept. */
   readonly abort: (reason: string) => void;
   firstDispatchAt?: number;
+  /** Until when its repeat probes wait behind other probes; set when the first is queued. */
+  repeatsHeldUntil?: number;
 }
+
+/** Whether a probe is of a value new to its endpoint, or repeats a seen one on another visit. */
+export type ProbeKind = "first" | "repeat";
 
 /** A scan that has not been aborted. */
 export function createScan(scanId: number, startedAt: number, log: Log): Scan {
@@ -89,7 +94,8 @@ export interface ScanSdk extends CodecSdk, InputSourceSdk, ExtensionSettingsSdk 
   hooks: EngineHooks;
   options: EngineOptions;
   state: EngineState;
-  requests: { send: (spec: ProbeSpec) => Promise<Exchange> };
+  /** `kind` is "first" when not given. */
+  requests: { send: (spec: ProbeSpec, kind?: ProbeKind) => Promise<Exchange> };
   capabilities: TransportCapabilities;
   scan: Scan;
   /** The contributed gadget rules, in order. */
