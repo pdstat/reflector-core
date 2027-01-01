@@ -244,6 +244,8 @@ export interface RequestParameter {
   cacheBuster?: string;
   // Which of the endpoint's sets of values it came in (stores/trackedParam.ts).
   visit?: number | undefined;
+  // The endpoint was sent this value before, beside other values.
+  isRepeat?: boolean | undefined;
 }
 
 // The only SDK surface the payload generators use: logging.

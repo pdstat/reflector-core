@@ -1,5 +1,12 @@
 import { type HttpResponse, type Exchange, type ProbeSpec } from "#core/http";
-import { ScanAbortedError, abortReason, createScan, type Log, type Scan } from "#core/scan";
+import {
+  ScanAbortedError,
+  abortReason,
+  createScan,
+  type Log,
+  type ProbeKind,
+  type Scan,
+} from "#core/scan";
 import type { SendTimeouts, Transport } from "#core/transport";
 import { hostKey } from "#net/hostKey";
 
@@ -7,7 +14,8 @@ import { hostKey } from "#net/hostKey";
 // registrable domain across all concurrent scans: at most `concurrency` probes in flight
 // and at most `rps` dispatches per second (0 = uncapped). Queued probes run scan-first
 // (lower scan id first) so each scan finishes, and produces its finding, as early as
-// possible. A 429, or a 503 with Retry-After, pauses the domain; repeated block signals
+// possible; a scan's repeat probes let all others go first, for a limited time.
+// A 429, or a 503 with Retry-After, pauses the domain; repeated block signals
 // trip a circuit breaker. A scan that hits a block, a deadline or an open breaker is
 // aborted: every further send for it rejects with ScanAbortedError.
 
@@ -15,6 +23,7 @@ const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;
 const QUEUE_WAIT_MINUTES = 5;
 const SCAN_DEADLINE_SECONDS = 90;
+const REPEAT_HOLD_SECONDS = 30;
 const RETRY_AFTER_CAP_MINUTES = 5;
 const FIRST_BACKOFF_SECONDS = 10;
 const SECOND_BACKOFF_SECONDS = 30;
@@ -27,6 +36,9 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
 export const LIMITS = {
   queueWaitMs: QUEUE_WAIT_MINUTES * MS_PER_MINUTE,
   scanDeadlineMs: SCAN_DEADLINE_SECONDS * MS_PER_SECOND,
+  // How long a scan's repeat probes wait behind other probes: short of the scan deadline, which
+  // would drop the scan's findings with them.
+  repeatHoldMs: REPEAT_HOLD_SECONDS * MS_PER_SECOND,
   retryAfterCapMs: RETRY_AFTER_CAP_MINUTES * MS_PER_MINUTE,
   backoffMs: [
     FIRST_BACKOFF_SECONDS * MS_PER_SECOND,
@@ -67,6 +79,7 @@ export interface ThrottledHost {
 
 interface Pending {
   scan: Scan;
+  kind: ProbeKind;
   seq: number;
   queuedAt: number;
   spec: ProbeSpec;
@@ -136,6 +149,18 @@ function blockSignal(response: HttpResponse, now: number): BlockSignal | undefin
   return undefined;
 }
 
+function isHeld({ kind, scan }: Pending, now: number): boolean {
+  return kind === "repeat" && now < (scan.repeatsHeldUntil ?? 0);
+}
+
+// The first queued probe that is not held, or the first of all when every one is.
+function nextIndex(queue: Pending[], now: number): number {
+  return Math.max(
+    queue.findIndex((queued) => !isHeld(queued, now)),
+    0,
+  );
+}
+
 export class ProbeLimiter {
   private hosts = new Map<string, HostState>();
   private nextScanId = 1;
@@ -151,13 +176,19 @@ export class ProbeLimiter {
   }
 
   /**
-   * Queues one probe for `spec`'s domain and sends it when the domain's limits allow.
+   * Queues one probe for `spec`'s domain and sends it when the domain's limits allow. A
+   * "repeat" probe goes behind the others for LIMITS.repeatHoldMs from the scan's first one.
    *
    * Raises:
    *   ScanAbortedError: the scan was aborted, its deadline passed, the domain's circuit
    *     breaker is open, or this probe was answered with a block signal.
    */
-  send(transport: Transport, spec: ProbeSpec, scan: Scan): Promise<Exchange> {
+  send(
+    transport: Transport,
+    spec: ProbeSpec,
+    scan: Scan,
+    kind: ProbeKind = "first",
+  ): Promise<Exchange> {
     const reason = abortReason(scan);
     if (reason !== undefined) {
       return Promise.reject(new ScanAbortedError(reason));
@@ -166,9 +197,13 @@ export class ProbeLimiter {
     if (state.breakerUntil > this.clock.now()) {
       return Promise.reject(this.abort(state, scan, `circuit breaker open for ${state.key}`));
     }
+    if (kind === "repeat") {
+      scan.repeatsHeldUntil ??= this.clock.now() + LIMITS.repeatHoldMs;
+    }
     return new Promise((resolve, reject) => {
       const entry: Pending = {
         scan,
+        kind,
         seq: this.nextSeq++,
         queuedAt: this.clock.now(),
         spec,
@@ -202,14 +237,19 @@ export class ProbeLimiter {
     return out;
   }
 
-  /** Whether a probe queued for `host`'s domain has waited longer than LIMITS.backlogMs. */
+  /**
+   * Whether a probe queued for `host`'s domain has waited longer than LIMITS.backlogMs. Repeat
+   * probes do not count: they wait by design.
+   */
   isBacklogged(host: string): boolean {
     const state = this.hosts.get(hostKey(host));
     if (!state) {
       return false;
     }
     const now = this.clock.now();
-    return state.queue.some((queued) => now - queued.queuedAt > LIMITS.backlogMs);
+    return state.queue.some(
+      (queued) => queued.kind === "first" && now - queued.queuedAt > LIMITS.backlogMs,
+    );
   }
 
   /** Whether `host`'s domain has no probe queued or in flight and is not throttled. */
@@ -331,12 +371,13 @@ export class ProbeLimiter {
         }, readyAt - now);
         return;
       }
-      const entry = state.queue.shift() as Pending;
+      const index = nextIndex(state.queue, now);
+      const entry = state.queue[index] as Pending;
       if (this.deadlineFor(entry.scan) <= now) {
-        state.queue.unshift(entry);
         this.abort(state, entry.scan, `deadline passed waiting for ${state.key}`);
         continue;
       }
+      state.queue.splice(index, 1);
       this.dispatch(state, entry, now, rps);
     }
     this.pruneIfIdle(state);

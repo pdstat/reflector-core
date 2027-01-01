@@ -180,7 +180,7 @@ function scanSdk(config: BuiltEngine, scan: Scan): ScanSdk {
     hooks,
     options,
     state,
-    requests: { send: (spec) => state.limiter.send(transport, spec, scan) },
+    requests: { send: (spec, kind) => state.limiter.send(transport, spec, scan, kind) },
     capabilities: transport.capabilities,
     scan,
     errors: [],

@@ -521,13 +521,14 @@ function trackedParams(run: Enumeration, params: RequestParameter[]): RequestPar
     if (!param.key || listed.has(identity) || store.isConfirmed(run.endpoint, param)) {
       continue;
     }
-    if (!store.paramTested(run.endpoint, param)) {
+    const isRepeat = store.paramTested(run.endpoint, param);
+    if (!isRepeat) {
       store.addParam(run.endpoint, param);
       hasNewValue = true;
     } else if (isAmbiguousValue(param.value)) {
       continue;
     }
-    listed.set(identity, { ...param, visit });
+    listed.set(identity, { ...param, visit, isRepeat });
   }
   return hasNewValue ? [...listed.values()] : [];
 }
