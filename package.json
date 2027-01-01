@@ -89,7 +89,7 @@
   },
   "dependencies": {
     "node-html-parser": "9.0.22",
-    "tldts": "7.4.19"
+    "tldts": "7.6.10"
   },
   "peerDependencies": {
     "ajv": "8.20.0"
@@ -125,11 +125,6 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
-  },
-  "pnpm": {
-    "overrides": {
-      "tldts-core": "7.4.19"
-    }
   },
   "publishConfig": {
     "access": "public",
