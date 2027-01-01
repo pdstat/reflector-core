@@ -17,8 +17,8 @@ is graded critical, so a wrong one is expensive.
 ## Decision
 
 `analysis/jsFlow.ts` follows a value from its literal to its sinks over the scripts' tokens, through
-variables, object properties and array items, arguments of the page's own functions, `JSON.parse`,
-JSON blocks read by their id and `DOMParser`. `analysis/jsScript.ts` reads scopes and functions from
+variables, object properties and array items, destructuring, arguments of the page's own functions,
+`JSON.parse`, JSON blocks read by their id and `DOMParser`. `analysis/jsScript.ts` reads scopes and functions from
 the tokens, so that two variables of one name stay apart.
 
 - What it cannot follow ends the trail: a function's result, a method called on the value, a

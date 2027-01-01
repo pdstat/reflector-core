@@ -63,6 +63,22 @@ describe("a value is followed to a sink", () => {
     expect(await sinkOf(script)).toBe(HTML);
   });
 
+  test.each([
+    ["an object", `var c={a:{q:"MRK"}};const {q}=c.a;x.innerHTML=q`],
+    ["a renamed property", `var c={q:"MRK"};const {q:t}=c;x.innerHTML=t`],
+    ["a quoted key", `var c={"a-b":"MRK"};const {"a-b":t}=c;x.innerHTML=t`],
+    ["a default", `var c={q:"MRK"};const {r=1,q:t="none"}=c;x.innerHTML=t`],
+    ["a nested object", `var c={a:{q:"MRK"}};const {a:{q}}=c;x.innerHTML=q`],
+    ["an array", `var c=["a","MRK"];const [,q]=c;x.innerHTML=q`],
+    ["the rest", `var c={r:1,q:"MRK"};const {r,...s}=c;x.innerHTML=s.q`],
+    ["an assignment", `var q,c={q:"MRK"};({q}=c);x.innerHTML=q`],
+    ["a parameter", `function s({m}){x.innerHTML=m}s({m:"MRK"})`],
+    ["an arrow function's parameter", `const s=({a:{m}},k)=>{x.innerHTML=m};s({a:{m:"MRK"}})`],
+    ["window, in a function", `window.S={p:{q:"MRK"}};(()=>{let {q}=window.S.p;x.innerHTML=q})()`],
+  ])("taken out of %s", async (_what, script) => {
+    expect(await sinkOf(script)).toBe(HTML);
+  });
+
   test("across scripts", async () => {
     expect(await sinkOf(`var t="MRK"`, `x.innerHTML=t`)).toBe(HTML);
     expect(
@@ -293,6 +309,14 @@ describe("a value that does not arrive, or not as it was", () => {
     ["a block's own variable", `{let t="MRK"}x.innerHTML=t`],
     ["a caught error", `var e="MRK";try{f()}catch(e){x.innerHTML=e}`],
     ["a destructured name", `var q="MRK";function f({q}){x.innerHTML=q}f({q:1})`],
+    ["a key of the same name", `var q="MRK",c={q:"a"};x.innerHTML=c.q`],
+    ["another property taken out", `var c={q:"MRK",r:"a"};const {r,q}=c;x.innerHTML=r`],
+    ["a renamed property's own name", `var q="a",c={q:"MRK"};const {q:t}=c;x.innerHTML=q`],
+    ["another item taken out", `var c=["a","MRK"];const [q,t]=c;x.innerHTML=q`],
+    ["an item of a shifted rest", `var c=["a","MRK"];const [q,...t]=c;x.innerHTML=t[1]`],
+    ["another parameter's property", `function s({m,n}){x.innerHTML=n}s({m:"MRK",n:"a"})`],
+    ["a computed key taken out", `var c={q:"MRK"};const {[k]:t}=c;x.innerHTML=t`],
+    ["an item set in a list", `var l=[],c={q:"MRK"};l[q]=c;x.innerHTML=q`],
     ["another function's variable", `function f(){var t="MRK"}var t="a";x.innerHTML=t`],
     ["another argument", `function s(a,m){x.innerHTML=m}s("MRK","b")`],
     [

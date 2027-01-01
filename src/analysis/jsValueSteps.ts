@@ -87,7 +87,8 @@ function isClosedObject(reader: JsReader, open: number): boolean {
 /** { value } */
 export function shorthand(reader: JsReader, expr: Expr): Expr | undefined {
   const open = reader.script.bracketAround(expr.first);
-  const isName = expr.first === expr.last && reader.script.isWordAt(expr.first);
+  const isOneWord = expr.first === expr.last && reader.script.isWordAt(expr.first);
+  const isName = isOneWord && !reader.isKey(expr.first);
   return isName && isClosedObject(reader, open)
     ? wrapped(expr, reader.script.textAt(expr.first), open, reader.script.partnerOf(open))
     : undefined;

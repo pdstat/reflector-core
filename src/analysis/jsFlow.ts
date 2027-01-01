@@ -2,6 +2,7 @@ import type { EngineHooks } from "#core/hooks";
 import type { PageScript } from "#core/types";
 import { JsReader } from "#analysis/jsExpressions";
 import { jsonPlaceAfter } from "#analysis/jsonPath";
+import { namesIn, patternStart } from "#analysis/jsPatterns";
 import { GLOBAL, isMemberAccess, isWord, JsScript, type JsFunction } from "#analysis/jsScript";
 import type { JsSink, JsSinkKind } from "#analysis/jsSink";
 import {
@@ -375,9 +376,16 @@ class Trail {
     });
   }
 
-  // name = value, name += value
+  // name = value, name += value, { name } = value
   private async assigned(reader: JsReader, expr: Expr): Promise<Expr | undefined> {
     const end = expr.first - 2;
+    const pattern = patternStart(reader, end);
+    if (pattern !== undefined) {
+      for (const { at, path } of namesIn(reader, pattern, expr.flow.path)) {
+        await this.bindName(at, expr.last, { ...expr.flow, path });
+      }
+      return undefined;
+    }
     const { words, start } = reader.chain(end);
     const isAppended = !reader.isAt(expr.first - 1, ASSIGN);
     const flow = { ...expr.flow, isDynamic: expr.flow.isDynamic || isAppended };
@@ -485,7 +493,7 @@ class Trail {
     if (target) {
       this.addSink(target, flow);
     } else {
-      await this.enterFunction(reader, flow, argument);
+      await this.enterFunction(flow, argument);
     }
     return undefined;
   }
@@ -527,11 +535,14 @@ class Trail {
     return isOwn ? undefined : target;
   }
 
-  private async enterFunction(reader: JsReader, flow: Flow, argument: Argument): Promise<void> {
+  private async enterFunction(flow: Flow, argument: Argument): Promise<void> {
     for (const { script, called } of await this.functionsAt(argument.open)) {
-      const name = called.params[argument.position];
-      if (name !== undefined) {
-        this.bind({ script, scope: called.scope, name, after: called.body - 1, flow });
+      const param = called.params[argument.position];
+      const home = await this.page.reader(script);
+      for (const { at, path } of param === undefined ? [] : namesIn(home, param, flow.path)) {
+        const name = home.script.textAt(at);
+        const after = called.body - 1;
+        this.bind({ script, scope: called.scope, name, after, flow: { ...flow, path } });
       }
     }
   }

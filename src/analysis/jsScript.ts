@@ -30,7 +30,8 @@ interface Scope {
 /** A function whose calls can be followed into its body. */
 export interface JsFunction {
   scope: number;
-  params: Array<string | undefined>;
+  /** The token each parameter starts at. */
+  params: number[];
   /** The token its body starts at. */
   body: number;
 }
@@ -320,7 +321,7 @@ export class JsScript {
     return undefined;
   }
 
-  /** Whether the brace at `k` opens an object literal or a destructuring pattern. */
+  /** Whether the brace at `k` opens an object literal, or a pattern that is a parameter. */
   isObjectLiteral(k: number): boolean {
     const before = this.toks[k - 1];
     return (
@@ -415,30 +416,26 @@ export class JsScript {
     return holder && { path: [...holder.path, this.textAt(key)], base: holder.base };
   }
 
-  // Binds the parameters in their scope, and gives the plain ones by position.
-  private readParams(range: [number, number], scope: number): Array<string | undefined> {
+  // Binds the parameters in their scope, and gives where each starts.
+  private readParams(range: [number, number], scope: number): number[] {
     const [first, last] = range;
-    const params: Array<string | undefined> = [];
+    const params: number[] = [];
     let k = first;
     while (k <= last) {
-      params.push(this.bindPattern(k, scope));
+      this.bindPattern(k, scope);
+      params.push(k);
       k = this.expressionEnd(k) + 2;
     }
     return params;
   }
 
-  // Binds the name at token `k`, or every name of a destructuring pattern. Gives a plain name.
-  private bindPattern(k: number, scope: number): string | undefined {
-    if (this.isAt(k, REST)) {
-      this.bindPattern(k + 1, scope);
-      return undefined;
-    }
-    const isPlain = this.isWordAt(k);
-    const last = isPlain ? k : this.partnerOf(k);
-    for (let j = k; j <= last; j++) {
+  // Binds the name at token `k`, or every name of a destructuring pattern.
+  private bindPattern(k: number, scope: number): void {
+    const first = this.isAt(k, REST) ? k + 1 : k;
+    const last = this.isWordAt(first) ? first : this.partnerOf(first);
+    for (let j = first; j <= last; j++) {
       this.scopes[scope]?.names.add(this.wordAt(j));
     }
-    return isPlain ? this.textAt(k) : undefined;
   }
 
   private readWord(word: string, k: number, scope: number): void {
