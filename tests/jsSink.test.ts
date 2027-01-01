@@ -1,18 +1,13 @@
-import {
-  decodeJsString,
-  jsSinkAt,
-  jsSinkLabel,
-  jsSinkSeverity,
-  literalAround,
-  tokenizeJs,
-} from "#analysis/jsSink";
+import { jsSinkLabel, jsSinkSeverity } from "#analysis/jsSink";
+import { findJsSink } from "#analysis/jsFlow";
+import { decodeJsString, literalAround, tokenizeJs } from "#analysis/jsTokens";
 import { standardHooks } from "#core/hooks";
 import { toCanonical, prettyPrintContext } from "#analysis/contextMap";
 
 const HOOKS = standardHooks(() => undefined);
 const MARKER = "MRK";
-function sinkAt(script: string) {
-  return jsSinkAt(script, script.indexOf(MARKER), HOOKS);
+async function sinkAt(script: string) {
+  return (await findJsSink([{ text: script }], MARKER, HOOKS))?.sink;
 }
 
 describe("jsSinkAt: direct sinks", () => {

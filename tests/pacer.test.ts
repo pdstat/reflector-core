@@ -1,5 +1,5 @@
 import type { EngineHooks } from "#core/hooks";
-import { tokenizeJs } from "#analysis/jsSink";
+import { tokenizeJs } from "#analysis/jsTokens";
 import { Pacer } from "#utils/pacer";
 
 /** Hooks on a clock that moves `msPerLook` each time it is read. */

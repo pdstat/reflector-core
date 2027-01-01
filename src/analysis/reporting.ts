@@ -17,7 +17,7 @@ import { SCHEME_VARIANTS } from "#utils/scheme";
 
 import { prettyPrintContext, toCanonical, CONTEXT, isTemplateElement } from "#analysis/contextMap";
 import { attributeValueBreakout, hasCommentBreakout, hasScriptTagEscape } from "#analysis/scoring";
-import { arrivesAs, isAngularSink, jsSinkSeverity } from "#analysis/jsSink";
+import { arrivesAs, isAngularSink, jsSinkSeverity, SCRIPT_LOADS } from "#analysis/jsSink";
 import { PAREN_FREE_CHARS } from "#core/constants";
 import { CAIDO_CAPABILITIES, type TransportCapabilities } from "#core/transport";
 import { BACKSLASH_QUOTE_VIA, SCRIPT_CLOSE_VIAS } from "#analysis/transforms";
@@ -806,7 +806,11 @@ function codeSinkAssessment(sink: string, context: string, chars: string[]): str
 }
 
 function urlSinkAssessment(sink: string, context: string, chars: string[]): string {
-  if (/sink, host/i.test(context)) {
+  const isHost = /sink, host/i.test(context);
+  if (isHost && SCRIPT_LOADS.has(sink)) {
+    return `Script string sets the host a script is loaded from (${sink})`;
+  }
+  if (isHost) {
     return `Script string sets the host of the ${sink} navigation`;
   }
   const variant = chars.find((char) => SCHEME_VARIANTS.includes(char));

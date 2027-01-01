@@ -33,3 +33,4 @@ their numbers; the ones about the plugin alone stayed there.
 | [0026](0026-public-entry-points.md)              | Public entry points                            |
 | [0027](0027-quickjs-budget.md)                   | A QuickJS budget for each replay fixture       |
 | [0028](0028-real-traffic-fixtures.md)            | Real-traffic fixtures stay local               |
+| [0029](0029-follow-script-values-in-tokens.md)   | Follow script values in tokens, no parser      |

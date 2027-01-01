@@ -40,6 +40,9 @@ vi.mock("#payload/responseBodyPayloadGenerator", async (importOriginal) => {
       detect(_sdk: unknown, _opts: unknown, pre: string, char: string, suf: string) {
         return mockDetectImpl(pre, char, suf, this.body);
       }
+      pageScripts(): [] {
+        return [];
+      }
       generate(): { payload: string[]; context: string[] } {
         return { payload: [], context: [] };
       }

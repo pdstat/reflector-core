@@ -2,7 +2,8 @@ import type { HTMLElement, Node } from "node-html-parser";
 import { NodeType, parse } from "node-html-parser";
 
 import type { HookSdk } from "#core/hooks";
-import type { PageLibraries, TemplateHit, UrlSink } from "#core/types";
+import type { PageLibraries, PageScript, TemplateHit, UrlSink } from "#core/types";
+import { isJsMimeType } from "#utils/http";
 import { urlSchemeIsJavascript } from "#utils/scheme";
 import { isJsSpace, lowerInPlace, TagPositions, type TagPosition } from "#payload/tagPositions";
 import { buildQuoteOpenTable } from "#payload/jsQuoteTable";
@@ -123,14 +124,8 @@ const VOID_TAGS = [
   "keygen",
 ];
 
-// Script types the browser runs as JS.
-const JS_SCRIPT_TYPES = new Set([
-  "text/javascript",
-  "application/javascript",
-  "module",
-  "application/ecmascript",
-  "text/ecmascript",
-]);
+const MODULE_SCRIPT_TYPE = "module";
+const JSON_SCRIPT_TYPE = /(?:application|text)\/(?:json|ld\+json)/;
 
 // Upper-case tag names, as rawTagName.toUpperCase() gives them.
 const TAG = {
@@ -694,7 +689,7 @@ class ResponseBodyPayloadGenerator {
       return true;
     } // no type => JS by default
     const value = scriptType.toLowerCase().trim();
-    return JS_SCRIPT_TYPES.has(value);
+    return value === MODULE_SCRIPT_TYPE || isJsMimeType(value);
   }
 
   // A script element the browser never runs and that no other context covers (not JS,
@@ -1279,7 +1274,7 @@ class ResponseBodyPayloadGenerator {
     const srcs = this.select("script").map((script) =>
       (script.getAttribute("src") ?? "").toLowerCase(),
     );
-    const inline = this.executableScriptTexts().join("\n");
+    const inline = this.execScripts().map(sourceOf).join("\n");
     return {
       vue:
         srcs.some((srcUrl) => /(?:^|[/@.-])vue(?:[@./-]|$)/.test(srcUrl)) ||
@@ -1291,11 +1286,20 @@ class ResponseBodyPayloadGenerator {
     };
   }
 
-  // Source text of every inline script the browser runs.
-  public executableScriptTexts(): string[] {
-    return this.execScripts().map((element) =>
-      typeof element.rawText === "string" ? element.rawText : "",
-    );
+  /** The inline scripts the browser runs and the JSON blocks they can read, in page order. */
+  public pageScripts(): PageScript[] {
+    const executable = new Set(this.execScripts());
+    const scripts: PageScript[] = [];
+    for (const element of this.select("script")) {
+      const type = (element.getAttribute("type") || "").toLowerCase().trim();
+      const text = sourceOf(element);
+      if (executable.has(element)) {
+        scripts.push({ text, isModule: type === MODULE_SCRIPT_TYPE });
+      } else if (JSON_SCRIPT_TYPE.test(type)) {
+        scripts.push({ text, jsonId: element.getAttribute("id") ?? "" });
+      }
+    }
+    return scripts;
   }
 
   isInScriptOutsideString(needle: string): boolean {
@@ -2735,7 +2739,7 @@ class ResponseBodyPayloadGenerator {
   private markerInJsonScriptBlock(marker: string, isInQuote: boolean): boolean {
     for (const element of this.select("script")) {
       const type = (element.getAttribute("type") || "").toLowerCase();
-      if (!/(?:application|text)\/(?:json|ld\+json)/.test(type)) {
+      if (!JSON_SCRIPT_TYPE.test(type)) {
         continue;
       }
       const src = sourceOf(element);

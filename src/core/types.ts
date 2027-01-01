@@ -102,6 +102,14 @@ export type BuiltInGadget = (typeof GADGET_TYPES)[number];
 /** What a confirmed reflection is useful for: an own gadget, or a contributed "owner/name". */
 export type GadgetType = BuiltInGadget | ContributedName;
 
+/** An inline script of a page, or a JSON block that scripts read by its id. */
+export interface PageScript {
+  text: string;
+  isModule?: boolean;
+  /** Set for a JSON block: its `id`, "" when it has none. */
+  jsonId?: string;
+}
+
 // Where a client-side template probe landed and what arrived in the DOM there
 // (docs/reflection-gap-plan.md, Q6/Q8/Q21). Text and attribute values are entity-decoded,
 // as a framework reads them; a template script is read as raw text.

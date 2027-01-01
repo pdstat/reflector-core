@@ -15,6 +15,7 @@ import {
   SOURCE,
   type EncodingVariant,
   type JsTrap,
+  type PageScript,
   type RequestParameter,
   type SeverityTier,
   type UrlSink,
@@ -26,7 +27,7 @@ import {
   SseResponseBodyPayloadGenerator,
   XmlResponseBodyPayloadGenerator,
 } from "#payload/xmlResponseBodyPayloadGenerator";
-import { isJsContentType, nonBlankHeaderValue } from "#utils/http";
+import { isJsContentType } from "#utils/http";
 import { SCHEME_VARIANT_NAMES, SCHEME_VARIANTS, urlSchemeIsJavascript } from "#utils/scheme";
 import {
   hostPositionIn,
@@ -40,15 +41,14 @@ import {
   ANGULAR_EXPRESSION_CHARS,
   arrivesAs,
   CALL_CHARS,
-  decodeJsString,
   isAngularSink,
   type JsSink,
-  jsSinkAt,
   jsSinkLabel,
   jsSinkSeverity,
-  literalAround,
-  type LiteralSource,
+  SCRIPT_LOADS,
 } from "#analysis/jsSink";
+import { findJsSink, type FoundSink, placesOf, type ScriptPlace } from "#analysis/jsFlow";
+import { decodeJsString, literalAround, type LiteralSource } from "#analysis/jsTokens";
 import { cstiFinding, cstiSeverity } from "#analysis/csti";
 import { EVENT_STREAM, xmlLabel } from "#analysis/xmlSse";
 import { isRefererParam, refererDrops } from "#analysis/delivery";
@@ -628,35 +628,50 @@ async function applyUrlControl(
 
 const JS_STRING_CONTEXTS = ["jsInQuote", "jsTemplateLiteral"];
 
-// Script source of a probe response: the whole body of a JS response, else its inline
-// executable scripts.
-function scriptsOf(probe: Exchange): string[] {
+// Scripts of a probe response: the whole body of a JS response, else the page's inline ones.
+function scriptsOf(probe: Exchange): PageScript[] {
   const body: string = probe.response.getBody()?.toText() || "";
   if (isJsContentType(probe.response.getHeader(CONTENT_TYPE_HEADER))) {
-    return [body];
+    return [{ text: body }];
   }
-  return new ResponseBodyPayloadGenerator(body).executableScriptTexts();
+  return new ResponseBodyPayloadGenerator(body).pageScripts();
 }
 
-// Sends `value` once and returns each script that carries `marker`, with the marker's index.
-async function scriptsWith(
+// Sends `value` once and returns the scripts of the response.
+async function scriptsFor(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
   value: string,
-  marker: string,
-): Promise<Array<{ script: string; index: number }> | undefined> {
+): Promise<PageScript[] | undefined> {
   const probeSpec = request.toSpec();
   mutateParamValue(probeSpec, param, encodeForSource(param, value), sdk);
   try {
-    const probe = await sdk.requests.send(probeSpec);
-    return scriptsOf(probe)
-      .map((script) => ({ script, index: script.indexOf(marker) }))
-      .filter((hit) => hit.index >= 0);
+    return scriptsOf(await sdk.requests.send(probeSpec));
   } catch (error) {
     sdk.hooks.log(`[Reflector++] Script sink probe error for ${param.key}: ${String(error)}`);
     return undefined;
   }
+}
+
+// The place that feeds the sink, or every place when the response has fewer than before.
+function feedingPlaces(scripts: PageScript[], marker: string, place: number): ScriptPlace[] {
+  const places = placesOf(scripts, marker);
+  const feeding = places[place];
+  return feeding ? [feeding] : places;
+}
+
+// The scripts with each copy of a probe value cut down to its first marker: a char that came
+// back raw would otherwise end the string the value is in.
+function scriptsWithMarker(scripts: PageScript[], first: string, last: string): PageScript[] {
+  return scripts.map((script) => {
+    const [before = "", ...copies] = script.text.split(first);
+    const cut = copies.map((copy) => {
+      const end = copy.indexOf(last);
+      return first + (end < 0 ? copy : copy.slice(end + last.length));
+    });
+    return { ...script, text: before + cut.join("") };
+  });
 }
 
 // Text between two markers of a probe, e.g. how "<" came back: "<", a JS escape or "&lt;".
@@ -667,7 +682,9 @@ function between(text: string, startMarker: string, endMarker: string): string |
 }
 
 // The pre, mid, mid2 and suf markers of a one-request script probe.
-function fourPartMarkers(hooks: EngineHooks): [string, string, string, string] {
+type PartMarkers = [string, string, string, string];
+
+function fourPartMarkers(hooks: EngineHooks): PartMarkers {
   return [
     randomValue(hooks, PART_MARKER_LEN),
     randomValue(hooks, PART_MARKER_LEN),
@@ -676,77 +693,97 @@ function fourPartMarkers(hooks: EngineHooks): [string, string, string, string] {
   ];
 }
 
+// How the three chars of a four-part probe came back in the string that feeds the sink.
+function returnedForms(
+  scripts: PageScript[],
+  [pre, mid, mid2, suf]: PartMarkers,
+  { place, sink }: FoundSink,
+): string[] {
+  const [feeding] = feedingPlaces(scripts, pre, place);
+  const rest = feeding?.script.text.slice(feeding.index) ?? "";
+  const forms: string[] = [];
+  for (const form of [
+    between(rest, pre, mid),
+    between(rest, mid, mid2),
+    between(rest, mid2, suf),
+  ]) {
+    if (form) {
+      forms.push(sink.isJsonInString ? decodeJsString(form) : form);
+    }
+  }
+  return forms;
+}
+
+// A sink with what the sink probe showed: how "<", "'" and '"' come back.
+interface ProbedSink extends FoundSink {
+  returned: string[];
+}
+
 // Sends pre<mid'mid2"suf once: finds the sink the string feeds and how "<", "'" and '"'
 // come back in the script (literal or as a JS escape).
 async function runSinkProbe(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
-): Promise<{ sink: JsSink; returned: string[] } | undefined> {
-  const [pre, mid, mid2, suf] = fourPartMarkers(sdk.hooks);
+): Promise<ProbedSink | undefined> {
+  const markers = fourPartMarkers(sdk.hooks);
+  const [pre, mid, mid2, suf] = markers;
   sdk.hooks.log(`[Reflector++] Script sink probe for ${param.key}`);
-  const found = await scriptsWith(sdk, request, param, `${pre}<${mid}'${mid2}"${suf}`, pre);
-  for (const { script, index } of found ?? []) {
-    const sink = await jsSinkAt(script, index, sdk.hooks);
-    if (!sink) {
-      continue;
-    }
-    const rest = script.slice(index);
-    const returned = [between(rest, pre, mid), between(rest, mid, mid2), between(rest, mid2, suf)];
-    return {
-      sink,
-      returned: returned.filter((form): form is string => form !== undefined && form.length > 0),
-    };
+  const scripts = await scriptsFor(sdk, request, param, `${pre}<${mid}'${mid2}"${suf}`);
+  if (!scripts) {
+    return undefined;
   }
-  return undefined;
+  const found = await findJsSink(scriptsWithMarker(scripts, pre, suf), pre, sdk.hooks);
+  return found && { ...found, returned: returnedForms(scripts, markers, found) };
 }
 
-async function literalsAround(
-  found: ReadonlyArray<{ script: string; index: number }>,
+// The runtime string around the marker at each place, before it and in whole.
+async function runtimeStrings(
+  places: ScriptPlace[],
+  isJson: boolean,
   hooks: EngineHooks,
 ): Promise<LiteralSource[]> {
-  const literals: LiteralSource[] = [];
-  for (const { script, index } of found) {
-    const literal = await literalAround(script, index, hooks);
+  const strings: LiteralSource[] = [];
+  for (const { script, index } of places) {
+    const literal = await literalAround(script.text, index, hooks, isJson);
     if (literal) {
-      literals.push(literal);
+      strings.push({
+        before: decodeJsString(literal.before),
+        whole: decodeJsString(literal.whole),
+      });
     }
   }
-  return literals;
+  return strings;
 }
 
 // For a URL sink the value starts: the first javascript: variant the runtime string starts
-// with, else "host" when //<marker>.invalid/? sets the navigation host.
+// with, else "host" when //<marker>.invalid/? sets the host. A script load runs no
+// javascript: URL.
 async function runJsUrlProbes(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
+  { sink, place }: FoundSink,
 ): Promise<string | undefined> {
-  for (const variant of SCHEME_VARIANTS) {
+  const isJson = sink.isJsonInString === true;
+  for (const variant of SCRIPT_LOADS.has(sink.name) ? [] : SCHEME_VARIANTS) {
     const marker = randomValue(sdk.hooks, MARKER_LEN);
-    const found = await scriptsWith(sdk, request, param, variant + marker, marker);
-    if (!found) {
+    const scripts = await scriptsFor(sdk, request, param, variant + marker);
+    if (!scripts) {
       return undefined;
     }
-    const literals = await literalsAround(found, sdk.hooks);
-    const isHit = literals.some((lit) => urlSchemeIsJavascript(decodeJsString(lit.before)));
-    if (isHit) {
+    const places = feedingPlaces(scripts, marker, place);
+    const strings = await runtimeStrings(places, isJson, sdk.hooks);
+    if (strings.some(({ before }) => urlSchemeIsJavascript(before))) {
       return variant;
     }
   }
   const marker = randomValue(sdk.hooks, MARKER_LEN);
-  const found = await scriptsWith(
-    sdk,
-    request,
-    param,
-    "//" + marker + URL_CONTROL_PROBE_SUFFIX,
-    marker,
-  );
-  const literals = await literalsAround(found ?? [], sdk.hooks);
-  const hasHost = literals.some(
-    (lit) => urlControlPosition(decodeJsString(lit.whole), marker) === "host",
-  );
-  return hasHost ? "host" : undefined;
+  const scripts = await scriptsFor(sdk, request, param, `//${marker}${URL_CONTROL_PROBE_SUFFIX}`);
+  const places = feedingPlaces(scripts ?? [], marker, place);
+  const strings = await runtimeStrings(places, isJson, sdk.hooks);
+  const hasHost = strings.some(({ whole }) => urlControlPosition(whole, marker) === HOST_CONTROL);
+  return hasHost ? HOST_CONTROL : undefined;
 }
 
 // Sends pre.mid[mid2]suf once: which of ".", "[" and "]" arrive in the script, literal or as a
@@ -755,17 +792,13 @@ async function runAccessProbe(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
+  found: FoundSink,
 ): Promise<string[]> {
-  const [pre, mid, mid2, suf] = fourPartMarkers(sdk.hooks);
+  const markers = fourPartMarkers(sdk.hooks);
+  const [pre, mid, mid2, suf] = markers;
   sdk.hooks.log(`[Reflector++] AngularJS expression probe for ${param.key}`);
-  const found = await scriptsWith(sdk, request, param, `${pre}.${mid}[${mid2}]${suf}`, pre);
-  const first = found?.[0];
-  if (!first) {
-    return [];
-  }
-  const rest = first.script.slice(first.index);
-  const returned = [between(rest, pre, mid), between(rest, mid, mid2), between(rest, mid2, suf)];
-  return returned.filter((form): form is string => form !== undefined && form.length > 0);
+  const scripts = await scriptsFor(sdk, request, param, `${pre}.${mid}[${mid2}]${suf}`);
+  return returnedForms(scripts ?? [], markers, found);
 }
 
 // The chars an AngularJS expression sink is scored on: call parens and braces from the
@@ -774,9 +807,10 @@ async function angularSinkChars(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
+  found: FoundSink,
   literal: Set<string>,
 ): Promise<string[]> {
-  const access = await runAccessProbe(sdk, request, param);
+  const access = await runAccessProbe(sdk, request, param, found);
   const wanted = ["(", ")", "{", "}"].filter((char) => literal.has(char));
   const arrived = access.filter((form) =>
     ANGULAR_EXPRESSION_CHARS.some((char) => arrivesAs([form], char)),
@@ -789,7 +823,7 @@ async function jsSinkFinding(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
-  probed: { sink: JsSink; returned: string[] },
+  probed: ProbedSink,
   literal: Set<string>,
 ): Promise<{ label: string; chars: string[] }> {
   const { sink, returned } = probed;
@@ -801,7 +835,7 @@ async function jsSinkFinding(
     };
   }
   if (sink.kind === "code" && isAngularSink(sink.name)) {
-    const chars = await angularSinkChars(sdk, request, param, literal);
+    const chars = await angularSinkChars(sdk, request, param, probed, literal);
     return { label: jsSinkLabel(sink), chars: [...quotes, ...chars] };
   }
   if (sink.kind === "code") {
@@ -810,7 +844,7 @@ async function jsSinkFinding(
       chars: [...quotes, ...CALL_CHARS.filter((char) => literal.has(char))],
     };
   }
-  const url = sink.atStart ? await runJsUrlProbes(sdk, request, param) : undefined;
+  const url = sink.atStart ? await runJsUrlProbes(sdk, request, param, probed) : undefined;
   if (url === HOST_CONTROL) {
     return { label: jsSinkLabel(sink, { host: true }), chars: ["//"] };
   }
@@ -822,20 +856,56 @@ function quotesBack(returned: string[], quote: JsSink["quote"]): string[] {
   return quote ? returned.filter((form) => arrivesAs([form], quote)) : [];
 }
 
-// A script string (Extended probes) is checked for the sink it feeds. A sink result becomes
-// the finding when it outranks the character probes, or ties with them at low: an inert
-// string that reaches a sink is still worth a gadget.
+// The response to the first batch, and the markers its value starts and ends with.
+interface FirstProbe {
+  probe: Exchange;
+  first: string;
+  last: string;
+}
+
+function firstProbeOf(batches: SentBatch[], probe: Exchange | undefined): FirstProbe | undefined {
+  const markers = batches[0]?.markers ?? [];
+  const last = markers[markers.length - 1]?.suf;
+  return probe && last !== undefined ? { probe, first: batchStart(markers), last } : undefined;
+}
+
+// Whether a sink probe can tell something: the first batch's response, already at hand, shows
+// the value reaching a sink. A script string is probed as well when that response lacks it.
+async function mayReachSink(
+  ctxArr: string[],
+  firstProbe: FirstProbe | undefined,
+  hooks: EngineHooks,
+): Promise<boolean> {
+  const isScriptString = JS_STRING_CONTEXTS.some((ctx) => ctxArr.includes(ctx));
+  if (!isScriptString && !ctxArr.includes(JSON_IN_QUOTE)) {
+    return false;
+  }
+  if (!firstProbe) {
+    return isScriptString;
+  }
+  const { probe, first, last } = firstProbe;
+  const scripts = scriptsWithMarker(scriptsOf(probe), first, last);
+  if (placesOf(scripts, first).length === 0) {
+    return isScriptString;
+  }
+  // The detection before this took a turn of its own, and a large script takes more.
+  await hooks.yieldToHost();
+  return (await findJsSink(scripts, first, hooks)) !== undefined;
+}
+
+// A script string or a JSON block's string (Extended probes) is checked for the sink it
+// feeds. A sink result becomes the finding when it outranks the character probes, or ties with
+// them at low: an inert string that reaches a sink is still worth a gadget.
 async function applyJsSink(
   sdk: ProbeSdk,
   request: HttpRequest,
   param: RequestParameter,
   ctxArr: string[],
-  state: { confirmed: boolean; bestContext: string; chars: Set<string> },
+  state: Verdict & { firstProbe: FirstProbe | undefined },
 ): Promise<void> {
-  if (!sdk.options.extendedProbes || !JS_STRING_CONTEXTS.some((ctx) => ctxArr.includes(ctx))) {
-    return;
-  }
-  const probed = await runSinkProbe(sdk, request, param);
+  const isWorthProbing =
+    sdk.options.extendedProbes && (await mayReachSink(ctxArr, state.firstProbe, sdk.hooks));
+  const probed = isWorthProbing ? await runSinkProbe(sdk, request, param) : undefined;
   if (!probed) {
     return;
   }
@@ -1050,10 +1120,8 @@ function detectorFor(probe: Exchange): Detector {
 }
 
 function newDetector(probe: Exchange): Detector {
-  const ctHeader = probe.response.getHeader(CONTENT_TYPE_HEADER);
+  const contentType = probe.response.getHeader(CONTENT_TYPE_HEADER);
   const probeBody = probe.response.getBody()?.toText() || "";
-  const normalizedContentType = nonBlankHeaderValue(ctHeader) ?? "";
-  const contentType = normalizedContentType.toLowerCase();
   if (isJsonText(contentType)) {
     return new JsonResponseBodyPayloadGenerator(probeBody);
   }
@@ -1087,13 +1155,7 @@ function htmlPageOf(response: object, body: string): HtmlPage {
 // script detector lexes over turns of its own, when the batch's first marker came back.
 async function readyToAnalyse(probe: Exchange, markers: Marker[], sdk: ProbeSdk): Promise<void> {
   await sdk.hooks.yieldToHost();
-  if (
-    !bodyScannable(
-      probe.response.getHeader(CONTENT_TYPE_HEADER),
-      probe.response.getHeader("X-Content-Type-Options"),
-      sdk.options,
-    )
-  ) {
+  if (!bodyScannable(probe.response, sdk.options)) {
     return;
   }
   const detector = detectorFor(probe);
@@ -1225,9 +1287,7 @@ async function analyseProbe(
   markers: Marker[],
   probe: Exchange,
 ): Promise<Hit[]> {
-  const ctHeader = probe.response.getHeader(CONTENT_TYPE_HEADER);
-  const nosniffHeader = probe.response.getHeader("X-Content-Type-Options");
-  if (!bodyScannable(ctHeader, nosniffHeader, reader.sdk.options)) {
+  if (!bodyScannable(probe.response, reader.sdk.options)) {
     reader.sdk.hooks.log("[Reflector++] Probe response content-type gating failed, skipping batch");
     return [];
   }
@@ -2329,6 +2389,13 @@ function escalateVerdict(verdict: Verdict, liveElsewhere: Map<string, Set<string
   }
 }
 
+// The verdict the follow-up probes add to, with what they read of the probes before them.
+interface FollowUpState extends Verdict {
+  urlHost: string | undefined;
+  firstProbe: FirstProbe | undefined;
+  schemeForms?: EncodingVariant[];
+}
+
 // A follow-up probe that adds to the verdict, which stands as it is when the scan is aborted
 // under it. One that could disprove a char counts the char as disproven instead.
 function followUp(step: () => Promise<void>): Promise<void> {
@@ -2384,10 +2451,8 @@ export async function runProbes(
   escalateVerdict(verdict, liveElsewhere);
   await followUp(() => checkTagOpen(target, verdict));
   const urlHost = passiveUrlHost(param, contextInfo, readout.firstProbe, firstMarkerOf(batches));
-  const scheme: Verdict & { urlHost: typeof urlHost; schemeForms?: EncodingVariant[] } = {
-    ...verdict,
-    urlHost,
-  };
+  const firstProbe = firstProbeOf(batches, readout.firstProbe);
+  const scheme: FollowUpState = { ...verdict, urlHost, firstProbe };
   for (const apply of [applySchemeLadder, applyUrlControl, applyJsSink, applyCsti]) {
     await followUp(() => apply(sdk, request, param, ctxArr, scheme));
   }
