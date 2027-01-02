@@ -1,5 +1,5 @@
 import type { PageScheme } from "#analysis/redirectAnalysis";
-import type { HttpRequest, ProbeSpec } from "#core/http";
+import type { HttpRequest, HttpResponse, ProbeSpec } from "#core/http";
 import type { EngineOptions } from "#core/options";
 
 type EndpointSource = HttpRequest | ProbeSpec | undefined;
@@ -19,16 +19,30 @@ export function pageSchemeOf(target: EndpointSource): PageScheme {
   return buildEndpoint(target).startsWith(HTTPS_PREFIX) ? "https" : "http";
 }
 
-// Standalone JavaScript responses. Not HTML-sniffable, so passesContentTypeGating
-// rejects them, but their body is a prime reflected-XSS context (JSONP callbacks,
-// inline config). Gated separately behind the checkJsResponseReflections toggle.
-const JS_CONTENT_TYPES = new Set<string>([
-  "application/javascript",
-  "text/javascript",
-  "application/x-javascript",
+// The JavaScript MIME types of the MIME Sniffing standard.
+const JS_MIME_TYPES = new Set<string>([
   "application/ecmascript",
+  "application/javascript",
+  "application/x-ecmascript",
+  "application/x-javascript",
   "text/ecmascript",
+  "text/javascript",
+  "text/javascript1.0",
+  "text/javascript1.1",
+  "text/javascript1.2",
+  "text/javascript1.3",
+  "text/javascript1.4",
+  "text/javascript1.5",
+  "text/jscript",
+  "text/livescript",
+  "text/x-ecmascript",
+  "text/x-javascript",
 ]);
+
+/** Whether a lower-case type without parameters is one a browser runs as a classic script. */
+export function isJsMimeType(type: string): boolean {
+  return JS_MIME_TYPES.has(type);
+}
 
 /** The first header value that is not blank. */
 export function nonBlankHeaderValue(raw: HeaderValue): string | undefined {
@@ -38,14 +52,36 @@ export function nonBlankHeaderValue(raw: HeaderValue): string | undefined {
   return typeof raw === "string" && raw.trim().length > 0 ? raw : undefined;
 }
 
-/** The type a Content-Type names, lower-case and without its parameters; "" when it names none. */
-export function baseContentType(raw: HeaderValue): string {
-  const [base = ""] = (nonBlankHeaderValue(raw) ?? "").split(";");
-  return base.trim().toLowerCase();
+// The values of a header that lists several, split at each comma outside quotes.
+const LISTED_VALUE = /(?:"(?:\\.|[^"\\])*"?|[^",])+/g;
+const ANY_TYPE = "*/*";
+const SLASH = "/";
+// Types that stand for none (MIME Sniffing standard, "interpreting the resource metadata").
+const UNKNOWN_TYPES = new Set(["unknown/unknown", "application/unknown"]);
+
+function listedTypes(raw: HeaderValue): string[] {
+  return [raw ?? []]
+    .flat()
+    .flatMap((value) => value.match(LISTED_VALUE) ?? [])
+    .map((value) => (/^[^\s;(]*/.exec(value.trim())?.[0] ?? "").toLowerCase());
 }
 
+/**
+ * The type a browser takes from a Content-Type: the last one listed that has a "/" and is not
+ * a wildcard, lower-case and without its parameters. "" when it takes none.
+ */
+export function baseContentType(raw: HeaderValue): string {
+  const named = listedTypes(raw).filter((type) => type.includes(SLASH) && type !== ANY_TYPE);
+  const last = named[named.length - 1] ?? "";
+  return UNKNOWN_TYPES.has(last) ? "" : last;
+}
+
+/**
+ * Whether the type is a script's. Not HTML-sniffable, so passesContentTypeGating rejects it,
+ * but the body is script (JSONP callbacks, inline config): checkJsResponseReflections gates it.
+ */
 export function isJsContentType(rawContentType: HeaderValue): boolean {
-  return JS_CONTENT_TYPES.has(baseContentType(rawContentType));
+  return isJsMimeType(baseContentType(rawContentType));
 }
 
 const XML_CONTENT_TYPES = new Set<string>([
@@ -77,6 +113,8 @@ export function isJsonText(raw: HeaderValue): boolean {
 
 const EVENT_STREAM_TYPE = "text/event-stream";
 const NOSNIFF = "nosniff";
+const CONTENT_TYPE = "Content-Type";
+const CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
 
 // Server-sent events: never rendered, but a line break in a field adds events (Q16).
 export function isEventStream(raw: HeaderValue): boolean {
@@ -89,17 +127,34 @@ export type ContentTypeOptions = Pick<
   "checkJsResponseReflections" | "noSniffContentTypes"
 >;
 
-// Whether a response's body is scanned: an HTML-like or sniffable type, a standalone script
-// (behind its toggle) or an event stream.
-export function bodyScannable(
-  rawContentType: HeaderValue,
-  rawNoSniff: HeaderValue,
-  options: ContentTypeOptions,
-): boolean {
+// What a body starts with for a browser to read it as HTML when no type is given (MIME
+// Sniffing standard, "identifying a resource with an unknown MIME type").
+const HTML_START =
+  /^[\t\n\f\r ]*<(?:!--|(?:!doctype html|html|head|script|iframe|h1|div|font|table|a|style|title|body|br|b|p)[ >])/i;
+
+// A Content-Type that names no type leaves the body to sniffing, as a missing one does.
+function isSniffedAsHtml(response: HttpResponse): boolean {
+  const type = response.getHeader(CONTENT_TYPE);
   return (
-    passesContentTypeGating(rawContentType, rawNoSniff, options.noSniffContentTypes) ||
-    (options.checkJsResponseReflections && isJsContentType(rawContentType)) ||
-    isEventStream(rawContentType)
+    nonBlankHeaderValue(type) !== undefined &&
+    baseContentType(type).length === 0 &&
+    !hasNoSniff(response.getHeader(CONTENT_TYPE_OPTIONS)) &&
+    HTML_START.test(response.getBody()?.toText() ?? "")
+  );
+}
+
+/**
+ * Whether a response's body is scanned: an HTML-like or sniffable type, a standalone script
+ * (behind its toggle) or an event stream.
+ */
+export function bodyScannable(response: HttpResponse, options: ContentTypeOptions): boolean {
+  const type = response.getHeader(CONTENT_TYPE);
+  const noSniff = response.getHeader(CONTENT_TYPE_OPTIONS);
+  return (
+    passesContentTypeGating(type, noSniff, options.noSniffContentTypes) ||
+    (options.checkJsResponseReflections && isJsContentType(type)) ||
+    isEventStream(type) ||
+    isSniffedAsHtml(response)
   );
 }
 
@@ -113,18 +168,10 @@ export function passesContentTypeGating(
   const base = baseContentType(rawContentType);
   const isHtmlLike = base.length > 0 && noSniffContentTypes.includes(base);
 
-  const nosniffLower = lowerNoSniff(rawNoSniff);
-  const hasNoSniff = !!nosniffLower && nosniffLower.includes(NOSNIFF);
-  const isMissingCtAndNoNoSniff = !normalizedCT && !hasNoSniff;
+  const isMissingCtAndNoNoSniff = !normalizedCT && !hasNoSniff(rawNoSniff);
   return isHtmlLike || isMissingCtAndNoNoSniff;
 }
 
-function lowerNoSniff(rawNoSniff: HeaderValue): string | undefined {
-  if (Array.isArray(rawNoSniff)) {
-    return rawNoSniff.join(",").toLowerCase();
-  }
-  if (typeof rawNoSniff === "string") {
-    return rawNoSniff.toLowerCase();
-  }
-  return undefined;
+function hasNoSniff(raw: HeaderValue): boolean {
+  return [raw ?? []].flat().join(",").toLowerCase().includes(NOSNIFF);
 }

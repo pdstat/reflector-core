@@ -21,8 +21,7 @@ const SCANNED_METHODS = new Set(["GET", "POST"]);
  * POST, not an analytics host or endpoint, and a body that is not empty.
  */
 export function isBodyScanWanted({ request, response }: Exchange, options: EngineOptions): boolean {
-  const contentType = response.getHeader("Content-Type");
-  if (!bodyScannable(contentType, response.getHeader("X-Content-Type-Options"), options)) {
+  if (!bodyScannable(response, options)) {
     return false;
   }
   if (!SCANNED_METHODS.has(request.getMethod())) {
