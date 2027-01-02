@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       node-html-parser:
-        specifier: 9.0.22
-        version: 9.0.22
+        specifier: 9.0.23
+        version: 9.0.23
       tldts:
         specifier: 7.6.10
         version: 7.6.10
@@ -2106,8 +2106,8 @@ packages:
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
-  node-html-parser@9.0.22:
-    resolution: {integrity: sha512-R7HD3fEyVwkK7bTGYVEZSJF6XhTOvshPDSenuDVv7wDqXlnGxddVsyT3KkWFneKuTX0n2jnru3Hq01xEDbEPXA==}
+  node-html-parser@9.0.23:
+    resolution: {integrity: sha512-5t+g1EGzbto02ToRw0L7F1dqHunnGrhO5hoYFf8lJpPbvUApD2YhWCsX2VzEWz5GikEgFBQ0PvpLBcTnfC8F/g==}
 
   node-releases@2.0.70:
     resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
@@ -4327,7 +4327,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  node-html-parser@9.0.22:
+  node-html-parser@9.0.23:
     dependencies:
       css-select: 7.0.0
       entities: 8.1.0
